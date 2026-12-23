@@ -6,7 +6,7 @@
  * Alle Koordinaten in METERN (x nach rechts, y nach unten).
  */
 (() => {
-const VERSION = '2.40.0-beta.1';
+const VERSION = '2.41.0-beta.1';
 // Ablageort dieser Datei (für das nachgeladene 3D-Modul home-twin-3d.js + vendor/three.js daneben)
 const BASE = (() => {
   const dir = s => String(s).replace(/[?#].*$/, '').replace(/[^/]*$/, '');
@@ -515,7 +515,15 @@ const planWallT = (T, A, a, b) => {
 const UNDER = (() => { const d = { on: true, opacity: .45, tpl: false, ref: {} }; try { return Object.assign(d, JSON.parse(localStorage.getItem('haus-grundriss:ebene-darunter') || '{}')); } catch (e) { return d; } })();
 const underSave = () => { try { localStorage.setItem('haus-grundriss:ebene-darunter', JSON.stringify(UNDER)); } catch (e) { /* egal */ } };
 // Bezugs-Etage: gewählte Etage oder automatisch die nächsttiefere
-const underFloor = (P, fl) => P.floors.find(f => f !== fl && f.id === UNDER.ref[fl.id]) || P.floors.filter(f => f.level < fl.level).sort((a, b) => b.level - a.level)[0] || null;
+const underFloor = (P, fl) => P.floors.find(f => f !== fl && f.id === UNDER.ref[fl.id]) || floorNext(P, fl);
+// automatisch: nächste Etage darunter; bei der untersten Etage (z. B. Keller) die darüber
+const floorNext = (P, fl) => P.floors.filter(f => f.level < fl.level).sort((a, b) => b.level - a.level)[0] || P.floors.filter(f => f.level > fl.level).sort((a, b) => a.level - b.level)[0] || null;
+// Etage an eine Stelle im Stapel setzen (0 = ganz unten) und Ebenen neu zählen: Erdgeschoss = 0, darunter -1, -2 …
+const floorPlace = (P, fl, pos) => {
+  const rest = P.floors.filter(f => f !== fl).sort((a, b) => a.level - b.level), at = clamp(pos, 0, rest.length);
+  const g = P.floors.find(f => /erdgescho|parterre|^eg$/i.test(String(f.name).trim())) || rest.find(f => f.level === 0), S = [...rest.slice(0, at), fl, ...rest.slice(at)], i0 = g ? S.indexOf(g) : 0;
+  S.forEach((f, i) => { f.level = i - i0; });
+};
 const underPts = f => [...f.rooms.flatMap(r => r.points), ...f.walls.flatMap(w => [w.a, w.b])];
 const underSvg = (P, f, u) => {
   const C = '#ffb347', pt = p => p.map(v => v.toFixed(3)).join(' '); let s = '';
@@ -3060,7 +3068,11 @@ class HausGrundriss extends HTMLElement {
     if (a === 'eopen') return this._setEdgeT(0);
     if (a === 'eprev' || a === 'enext') { const s = this._sel, n = fl.rooms[s.i].points.length; s.j = (s.j + (a === 'enext' ? 1 : n - 1)) % n; this._editRender(); this._side(); return; }
     if (a === 'hinge') { const o = this._obj(); o.hinge = o.hinge === 'right' ? 'left' : 'right'; this._commit(); this._editRender(); this._side(); return; }
-    if (a === 'addfl') { let n = P.floors.length + 1; while (P.floors.some(f => f.id === 'etage' + n)) n++; const id = 'etage' + n; P.floors.push({ id, name: 'Etage ' + n, level: Math.max(...P.floors.map(f => f.level)) + 1, rooms: [], walls: [], openings: [], devices: [], furniture: [], areas: [] }); this._floor = id; this._sel = null; this._commit(); this._vbOk = false; this._editBuild(); return; }
+    if (a && /^fl(up|dn):/.test(a)) {
+      const [c, id] = [a.slice(0, 4), a.slice(5)], m = P.floors.find(f => f.id === id), S = [...P.floors].sort((x, y) => x.level - y.level); if (!m) return;
+      floorPlace(P, m, S.indexOf(m) + (c === 'flup' ? 1 : -1)); this._commit(); this._vbOk = false; this._editBuild(); return;
+    }
+    if (a === 'addfl' || a === 'addflup' || a === 'addfldn') { let n = P.floors.length + 1; while (P.floors.some(f => f.id === 'etage' + n)) n++; const id = 'etage' + n; const nf = { id, name: 'Etage ' + n, level: Math.max(...P.floors.map(f => f.level)) + 1, rooms: [], walls: [], openings: [], devices: [], furniture: [], areas: [] }, here = [...P.floors].sort((x, y) => x.level - y.level).indexOf(fl); P.floors.push(nf); if (a !== 'addfl') floorPlace(P, nf, here + (a === 'addflup' ? 1 : 0)); this._floor = id; this._sel = null; this._commit(); this._vbOk = false; this._editBuild(); return; }
     if (a === 'delfl') { if (P.floors.length < 2) return alert('Die letzte Etage kann nicht gelöscht werden.'); if (!confirm(`Etage „${fl.name}“ mit allem Inhalt löschen?`)) return; P.floors.splice(P.floors.indexOf(fl), 1); P.views = P.views.filter(v => v.floor !== fl.id); this._floor = P.floors[0].id; this._commit(); this._vbOk = false; this._editBuild(); return; }
     if (a === 'yaml') return this._yaml();
     if (a === 'preview') return this._preview();
@@ -3093,6 +3105,7 @@ class HausGrundriss extends HTMLElement {
       if (k === 'inner') P.wall.inner = num(v, .12);
       if (k === 'flname') fl.name = v;
       if (k === 'fllevel') fl.level = num(v);
+      if (k === 'flover') { const o = [...P.floors].filter(f => f !== fl).sort((x, y) => x.level - y.level); floorPlace(P, fl, o.findIndex(f => f.id === v) + 1); this._vbOk = false; }
       if (k === 'flid') { const nid = v.trim(); if (nid && !P.floors.some(f => f.id === nid)) { P.views.forEach(x => { if (x.floor === fl.id) x.floor = nid; }); fl.id = nid; this._floor = nid; } }
       this._commit(); this._editBuild(); return;
     }
@@ -3260,9 +3273,9 @@ class HausGrundriss extends HTMLElement {
   // ---------------------------------------------------------- Ebene darunter
   _underPanel(fl) {
     const P = this._plan, O = P.floors.filter(f => f !== fl).sort((a, b) => b.level - a.level), uf = underFloor(P, fl); if (!O.length) return '';
-    const low = P.floors.filter(f => f.level < fl.level).sort((a, b) => b.level - a.level)[0];
-    return `<h4>Ebene darunter anzeigen</h4><label class="chk"><input type="checkbox" data-uf="on" ${UNDER.on ? 'checked' : ''}> andere Etage durchscheinend anzeigen (nur im Editor)</label>
-      <div class="row"><label>Etage<select data-uf="ref"><option value="">automatisch${low ? ': ' + esc(low.name) : ' (keine darunter)'}</option>${O.map(f => `<option value="${esc(f.id)}" ${UNDER.ref[fl.id] === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label><label>Deckkraft %<input data-uf="opacity" type="number" min="5" max="100" step="5" value="${Math.round(num(UNDER.opacity, .45) * 100)}"></label></div>
+    const low = floorNext(P, fl);
+    return `<h4>Andere Ebene einblenden</h4><label class="chk"><input type="checkbox" data-uf="on" ${UNDER.on ? 'checked' : ''}> andere Etage durchscheinend anzeigen (nur im Editor)</label>
+      <div class="row"><label>Etage<select data-uf="ref"><option value="">automatisch${low ? ': ' + esc(low.name) + (low.level > fl.level ? ' (darüber)' : '') : ''}</option>${O.map(f => `<option value="${esc(f.id)}" ${UNDER.ref[fl.id] === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label><label>Deckkraft %<input data-uf="opacity" type="number" min="5" max="100" step="5" value="${Math.round(num(UNDER.opacity, .45) * 100)}"></label></div>
       ${uf && uf.template ? `<label class="chk"><input type="checkbox" data-uf="tpl" ${UNDER.tpl ? 'checked' : ''}> auch die Vorlage von „${esc(uf.name)}“ anzeigen</label>` : ''}
       <p>Beim Zeichnen rasten Punkte an den Ecken dieser Etage ein (Umschalt = frei).${fl.template ? '' : ' Mit einer Vorlage auf dieser Etage erscheint unten „An Ebene darunter ausrichten“.'}</p>`;
   }
@@ -3480,8 +3493,10 @@ class HausGrundriss extends HTMLElement {
       h = `<h4>Möbel setzen</h4><p>Symbol wählen und in den Plan klicken. „Eigenes Bild“ = PNG/JPG/SVG.</p><div class="pal">${Object.entries(FURN).map(([k, f]) => `<button class="${k === this._newSym ? 'on' : ''}" data-sym="${k}"><svg viewBox="-5 -5 110 110" preserveAspectRatio="xMidYMid meet">${f[3]}</svg>${f[0]}</button>`).join('')}<button class="${this._newSym === 'bild' ? 'on' : ''}" data-sym="bild"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM5 17h14l-4.5-6-3.5 4.5-2.5-3z" fill="#5a5f69"/></svg>Eigenes Bild</button><button class="${this._newSym === 'modell' ? 'on' : ''}" data-sym="modell"><svg viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zm0 2.3L18.7 8 12 11.7 5.3 8zM5 9.7l6 3.3v6.6l-6-3.3zm8 9.9V13l6-3.3v6.6z" fill="#5a5f69"/></svg>3D-Modell (SketchUp)</button></div>`;
     } else if (!s || !o) {
       h = `<h4>Etage</h4><div class="row">${`<label>Name<input data-pf="flname" value="${esc(fl.name)}"></label><label>Ebene<input data-pf="fllevel" type="number" value="${fl.level}"></label>`}</div>
+        ${P.floors.length > 1 ? (() => { const S = [...P.floors].sort((a, b) => b.level - a.level), low = S[S.indexOf(fl) + 1]; return `<label>Liegt direkt über<select data-pf="flover"><option value="">– nichts, unterste Etage –</option>${S.filter(f => f !== fl).map(f => `<option value="${esc(f.id)}" ${f === low ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>
+        <div style="border:1px solid #2c2f35;border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:4px">${S.map((f, i) => `<div style="display:flex;align-items:center;gap:6px"><span style="flex:1;color:${f === fl ? '#4dc3ff' : '#c9ccd2'}">${esc(f.name)} <span style="color:#8c919a">· Ebene ${f.level}</span></span><button class="btn" data-a="flup:${esc(f.id)}" ${i ? '' : 'disabled'} title="eine Etage höher">▲</button><button class="btn" data-a="fldn:${esc(f.id)}" ${i < S.length - 1 ? '' : 'disabled'} title="eine Etage tiefer">▼</button></div>`).join('')}</div>`; })() : ''}
         <label>ID (für Ausschnitte / BLE)<input data-pf="flid" value="${esc(fl.id)}"></label>
-        <div class="btns"><button class="btn" data-a="addfl">+ Etage</button><button class="btn warn" data-a="delfl">🗑 Etage löschen</button></div>
+        <div class="btns"><button class="btn" data-a="addflup">+ Etage darüber</button><button class="btn" data-a="addfldn">+ Etage darunter</button><button class="btn warn" data-a="delfl">🗑 Etage löschen</button></div>
         ${this._underPanel(fl)}${this._tplPanel(fl)}${this._unitPanel()}${this._expPanel()}
         <h4>Größe der Beschriftungen</h4><div class="row"><label>Symbole, Werte, Namen (%)<input data-pf="st_scale" type="number" min="40" max="300" step="10" value="${Math.round(num((P.style || {}).scale, 1) * 100)}"></label><label>Raumnamen (%)<input data-pf="st_room_scale" type="number" min="40" max="400" step="10" value="${Math.round(num((P.style || {}).room_scale, 1) * 100)}"></label></div><p>100 % = Grundgröße. Gilt in der Übersicht, im Editor und in allen Ausschnitten (pro Tablet zusätzlich mit <b>zoom:</b> in der Karte).</p>
         <h4>Schatten der Raumnamen</h4>${pclr('room_shadow_color', 'Farbe', '#000000')}<div class="row"><label>Deckkraft %<input data-pf="st_room_shadow_opacity" type="number" min="0" max="100" step="5" value="${Math.round(num((P.style || {}).room_shadow_opacity, 1) * 100)}"></label><label>Unschärfe px<input data-pf="st_room_shadow_blur" type="number" min="0" max="30" step="1" value="${num((P.style || {}).room_shadow_blur, 4)}"></label></div><div class="row"><label>Versatz X px<input data-pf="st_room_shadow_x" type="number" step="1" value="${num((P.style || {}).room_shadow_x, 0)}"></label><label>Versatz Y px<input data-pf="st_room_shadow_y" type="number" step="1" value="${num((P.style || {}).room_shadow_y, 1)}"></label></div>
