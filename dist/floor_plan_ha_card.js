@@ -6,7 +6,7 @@
  * Alle Koordinaten in METERN (x nach rechts, y nach unten).
  */
 (() => {
-const VERSION = '2.33.1-beta.1';
+const VERSION = '2.36.0-beta.1';
 // Ablageort dieser Datei (für das nachgeladene 3D-Modul home-twin-3d.js + vendor/three.js daneben)
 const BASE = (() => {
   const dir = s => String(s).replace(/[?#].*$/, '').replace(/[^/]*$/, '');
@@ -194,7 +194,7 @@ const rotP = (p, r) => r === 90 ? [-p[1], p[0]] : r === 180 ? [-p[0], -p[1]] : r
 const deg = a => ((Math.round(a) % 360) + 360) % 360;
 
 // ------------------------------------------------------------------ Plan normalisieren
-const TYPES = { light: 'Licht', switch: 'Schalter', climate: 'Thermostat', sensor: 'Sensor (Wert)', binary: 'Melder (an/aus)', tablet: 'Wand-Tablet', tracker: 'Position (BLE/Person)', bleproxy: 'BLE-Proxy' };
+const TYPES = { light: 'Licht', switch: 'Schalter', climate: 'Thermostat', sensor: 'Sensor (Wert)', binary: 'Melder (an/aus)', tablet: 'Wand-Tablet', tracker: 'Position (BLE/Person)', bleproxy: 'BLE-Proxy', pc: 'Arbeitsplatz (PC)' };
 // Leuchtentypen: [Name, Öffnungswinkel °, Reichweite m, Icon]
 const LAMP = { ceiling: ['Deckenlampe', 360, 1.8, 'light'], floor: ['Stehlampe', 360, 1.3, 'floorlamp'], wall: ['Wandlampe', 160, 1.6, 'walllamp'], spot: ['Spot', 50, 2.2, 'spot'], rope: ['Seilsystem', 50, 1.8, 'rope'] };
 // Lichtquellen einer Leuchte (Seilsystem = jeder Spot einzeln)
@@ -236,6 +236,250 @@ const pillPos = d => {
   const r = mountRot(d), x = num(d.x), y = num(d.y); if (r == null) return [x, y];
   const th = r * Math.PI / 180, of = num(d.pill_offset, d.type === 'tablet' ? .35 : .42), sh = num(d.pill_shift, 0);
   return [x - Math.sin(th) * of + Math.cos(th) * sh, y + Math.cos(th) * of + Math.sin(th) * sh];
+};
+// ---------------------------------------------------------------- Arbeitsplätze (PC)
+// Teile liegen lokal zum Arbeitsplatz: dx nach rechts, dy zum Benutzer hin (Meter), z = Unterkante über Boden, rot = Drehung °
+const PC_KIND = { monitor: 'Monitor', laptop: 'Laptop', case: 'Gehäuse', keyboard: 'Tastatur', mouse: 'Maus', speaker: 'Lautsprecher', sub: 'Subwoofer', soundbar: 'Soundbar' };
+const PC_STYLE = {   // [Name, Breite, Tiefe, Höhe]
+  case: { midi: ['Midi-Tower', .21, .45, .46], tower: ['Big-Tower', .23, .52, .52], mini: ['Mini-Tower', .19, .38, .38], sff: ['Kompakt liegend', .3, .3, .1], nuc: ['Mini-PC', .12, .12, .05] },
+  monitor: { flat: ['flach'], curved: ['gebogen (Curved)'] },
+  laptop: { std: ['Laptop', .34, .24, .02], big: ['Laptop 17″', .39, .27, .025] },
+  keyboard: { full: ['Standard', .44, .14, .03], tkl: ['ohne Ziffernblock', .36, .14, .03], compact: ['kompakt 60 %', .3, .11, .03] },
+  mouse: { std: ['Standard', .065, .12, .04], gaming: ['Gaming', .07, .13, .042], vert: ['vertikal', .08, .11, .07] },
+  speaker: { small: ['klein', .09, .1, .16], box: ['Regal-Box', .13, .16, .22], tall: ['Stand-Box', .2, .25, .9] },
+  sub: { std: ['Subwoofer', .26, .3, .3] },
+  soundbar: { std: ['Soundbar', .6, .09, .07] },
+};
+const PC_COL = { case: '#1c1e22', monitor: '#16181b', laptop: '#2a2d33', keyboard: '#202226', mouse: '#202226', speaker: '#26282c', sub: '#26282c', soundbar: '#232528' };
+const MON_AR = { '16:9': [16, 9], '16:10': [16, 10], '21:9': [21, 9], '32:9': [32, 9], '4:3': [4, 3] };
+const pcDim = p => {   // [Breite, Tiefe, Höhe] in m
+  if (p.kind === 'monitor') { const [a, b] = MON_AR[p.ratio] || MON_AR['16:9'], k = num(p.inch, 27) * .0254 / Math.hypot(a, b); return [num(p.w, +(a * k).toFixed(3)), num(p.d, .06), num(p.h, +(b * k).toFixed(3))]; }
+  const T = PC_STYLE[p.kind] || {}, S = T[p.style] || Object.values(T)[0] || ['', .2, .2, .2];
+  return [num(p.w, S[1]), num(p.d, S[2]), num(p.h, S[3])];
+};
+const pcDefaultParts = () => [
+  { kind: 'monitor', style: 'flat', inch: 27, ratio: '16:9', dx: 0, dy: -.22, z: .75, rot: 0 },
+  { kind: 'keyboard', style: 'full', dx: -.04, dy: .1, z: .75, rot: 0 },
+  { kind: 'mouse', style: 'std', dx: .3, dy: .12, z: .75, rot: 0 },
+  { kind: 'case', style: 'midi', dx: .62, dy: -.08, z: 0, rot: 0 },
+  { kind: 'speaker', style: 'small', dx: -.46, dy: -.2, z: .75, rot: 15 },
+  { kind: 'speaker', style: 'small', dx: .46, dy: -.2, z: .75, rot: -15 },
+];
+const pcWorld = (d, p) => { const a = num(d.rotate) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), lx = num(p.dx), ly = num(p.dy); return [num(d.x) + lx * c - ly * sn, num(d.y) + lx * sn + ly * c]; };
+const pcAnchor = d => { const P = d.parts || [], m = P.find(q => q.kind === 'monitor') || P.find(q => q.kind === 'laptop') || P.find(q => q.kind === 'case'); return m ? pcWorld(d, m) : [num(d.x), num(d.y)]; };
+const pcSrc = d => (d.status || []).filter(Boolean);
+// Zustand: 'na' = nicht eingerichtet, sonst 'on'/'off' – eine Quelle „an“ genügt
+const pcState = (st, d) => {
+  const S = pcSrc(d), pw = d.power_entity; if (!S.length && !pw) return 'na';
+  let on = false;
+  S.forEach(id => {
+    const x = st[resolveEnt(st, id)]; if (!x) return; const dm = id.split('.')[0], v = String(x.state);
+    if (dm === 'sensor' || dm === 'input_text') { if (!['unavailable', 'unknown', ''].includes(v)) on = true; return; }   // Agent-Sensor verfügbar = Rechner läuft
+    if (dm === 'device_tracker' || dm === 'person') { if (v === 'home') on = true; return; }
+    if (dm === 'media_player') { if (!['off', 'unavailable', 'unknown', 'standby'].includes(v)) on = true; return; }
+    if (['on', 'home', 'open', 'playing', 'active'].includes(v)) on = true;
+  });
+  if (pw) { const x = st[resolveEnt(st, pw)], w = x ? parseFloat(x.state) : NaN; if (isFinite(w) && w >= num(d.power_min, 30)) on = true; }
+  return on ? 'on' : 'off';
+};
+const pcSince = (st, d) => { let t = null; pcSrc(d).concat(d.power_entity || []).forEach(id => { const x = st[resolveEnt(st, id)]; if (x && x.last_changed && (!t || x.last_changed > t)) t = x.last_changed; }); return t; };
+const pcNum = (st, id) => { if (!id) return null; const x = st[resolveEnt(st, id)], v = x ? parseFloat(x.state) : NaN; return isFinite(v) ? v : null; };
+const pcUser = (st, d) => { const x = d.user && st[resolveEnt(st, d.user)]; if (!x || ['unavailable', 'unknown', '', 'none', '0'].includes(String(x.state))) return ''; return String(x.state).split('\\').pop().split('@')[0]; };
+const pcLoadCol = v => v >= 85 ? '#ff5a5a' : v >= 60 ? '#ffb347' : '#3ddc84';
+const PC_ACT = { power: ['Herunterfahren', 'M13 3h-2v10h2V3m4.83 2.17-1.42 1.42A6.92 6.92 0 0 1 19 12a7 7 0 0 1-14 0c0-2.16 1-4.08 2.58-5.42L6.17 5.17A8.93 8.93 0 0 0 3 12a9 9 0 0 0 18 0c0-2.74-1.23-5.18-3.17-6.83z'],
+  restart: ['Neustarten', 'M12 4V1L8 5l4 4V6a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z'], lock: ['Sperren', 'M12 17a2 2 0 1 0 0-4 2 2 0 0 0 0 4m6-9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2h1V6a5 5 0 0 1 10 0v2h1m-6-5a3 3 0 0 0-3 3v2h6V6a3 3 0 0 0-3-3z'],
+  sleep: ['Ruhezustand', 'M17.75 4.09 15.22 6.03l.91 3.03-2.62-1.79-2.62 1.79.91-3.03-2.53-1.94 3.18-.08L13.5 1l1.07 3.01 3.18.08M21.25 11l-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05.69-1.95.69 1.95 2.06.05m-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.08 1.03 15.17 1.03 8.83 4.94 4.93c.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89z'],
+  monitor: ['Monitor aus', 'M21 16H3V4h18m0-2H3c-1.11 0-2 .89-2 2v12a2 2 0 0 0 2 2h7v2H8v2h8v-2h-2v-2h7a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z'],
+  wake: ['Einschalten', 'M16.56 5.44l-1.45 1.45A5.97 5.97 0 0 1 18 12a6 6 0 0 1-12 0c0-2.17 1.16-4.06 2.88-5.12L7.44 5.44A7.96 7.96 0 0 0 4 12a8 8 0 0 0 16 0c0-2.72-1.36-5.12-3.44-6.56M13 3h-2v10h2'],
+  cancel: ['Abbrechen', 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20m5 13.59L15.59 17 12 13.41 8.41 17 7 15.59 10.59 12 7 8.41 8.41 7 12 10.59 15.59 7 17 8.41 13.41 12z'],
+  custom: ['Aktion', 'M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8z'] };
+// Zuordnung über ein Gerät/Präfix (z. B. HASS.Agent „office_pc“): Status, Benutzer, Auslastung, Aktionen
+const pcAuto = (h, d, pre) => {
+  const E = (h && h.entities) || {}, st = (h && h.states) || {}, ids = Object.keys(st);
+  const known = [...pcSrc(d), d.user, d.cpu, d.ram, d.gpu].filter(Boolean), devs = new Set(known.map(id => E[id] && E[id].device_id).filter(Boolean));
+  const P = String(pre || '').trim().toLowerCase().replace(/^[a-z_]+\./, '');
+  const mine = ids.filter(id => (P && id.split('.')[1].startsWith(P)) || (E[id] && devs.has(E[id].device_id)));
+  if (P) mine.forEach(id => { if (E[id] && E[id].device_id) devs.add(E[id].device_id); });
+  const all = ids.filter(id => mine.includes(id) || (E[id] && devs.has(E[id].device_id)));
+  const f = (dom, re, ex) => all.find(id => id.startsWith(dom + '.') && re.test(id) && !(ex && ex.test(id)));
+  const out = {}; let n = 0;
+  const set = (k, v) => { if (v && !d[k]) { out[k] = v; n++; } };
+  set('cpu', f('sensor', /cpu.*(usage|load|util|auslast|percent)|processor.*(use|time)/, /temp|freq|power/));
+  set('ram', f('sensor', /(memory|ram).*(usage|use|load|percent|auslast)/, /avail|free|total/));
+  set('gpu', f('sensor', /gpu.*(usage|load|util|percent)/, /temp|mem/));
+  set('temp', f('sensor', /cpu.*temp|package.*temp/));
+  set('user', f('sensor', /(logged_in_user|current_user|logged_user|loggedinuser|_user)$/, /users$/));
+  if (!pcSrc(d).length) { const s0 = f('sensor', /session_state$/) || out.cpu || d.cpu || f('binary_sensor', /(online|power|status|ping|connected)/) || f('device_tracker', /./); if (s0) { out.status = [s0]; n++; } }
+  const A = [['power', /(shutdown|shut_down|power_off|herunterfahren)/, 'an', true], ['restart', /(restart|reboot|neustart)/, 'an', true], ['lock', /lock/, 'an', false], ['sleep', /(sleep|hibernate|suspend|standby|ruhe)/, 'an', true],
+    ['monitor', /(monitor|display|screen).*(off|aus)|turn_off_monitor/, 'an', false], ['cancel', /cancel/, 'an', false], ['wake', /(wake|wol|wakeonlan|power_on|einschalten)/, 'aus', false]];
+  const have = new Set((d.actions || []).map(a => a.entity)), acts = [];
+  all.filter(id => /^(button|script|switch|input_button)\./.test(id) && !have.has(id)).forEach(id => {
+    const a = A.find(([k, re]) => re.test(id) && !(k === 'lock' && /unlock/.test(id)) && !(k === 'power' && /cancel/.test(id)) && !(k === 'restart' && /cancel/.test(id))); if (!a) return;
+    if (acts.some(x => x.icon === a[0])) return;
+    acts.push({ name: PC_ACT[a[0]][0], entity: id, icon: a[0], when: a[2], confirm: a[3] });
+  });
+  const ord = ['wake', 'lock', 'monitor', 'sleep', 'restart', 'power', 'cancel']; acts.sort((x, y) => ord.indexOf(x.icon) - ord.indexOf(y.icon));
+  if (acts.length) { out.actions = (d.actions || []).concat(acts); n += acts.length; }
+  return { out, n };
+};
+// Draufsicht eines Arbeitsplatzes (Meter, Plan-Koordinaten)
+const pcSvg = (d, st) => {
+  const stt = pcState(st, d), na = stt === 'na', on = stt === 'on';
+  const edge = na ? '#a3a8b0' : '#5a5f69', scr = on ? '#4dc3ff' : na ? '#b5bac1' : '#3a3f48';
+  let g = '';
+  (d.parts || []).forEach(p => {
+    const [w, dp] = pcDim(p), body = na ? '#8a8f98' : (p.color || PC_COL[p.kind] || '#25282d'), sw = `stroke="${edge}" stroke-width=".006"`;
+    let q = '';
+    if (p.top) q = `<image href="${esc(p.top)}" x="${-w / 2}" y="${-dp / 2}" width="${w}" height="${dp}" preserveAspectRatio="none" ${na ? 'opacity=".6"' : ''}/>`;
+    else if (p.kind === 'monitor') {
+      const cv = p.style === 'curved', bend = cv ? w * .1 : 0, path = `M${(-w / 2).toFixed(3)} ${bend.toFixed(3)} Q0 ${(-bend).toFixed(3)} ${(w / 2).toFixed(3)} ${bend.toFixed(3)}`;
+      if (!p.wall) q += `<rect x="-.11" y="-.15" width=".22" height=".17" rx=".02" fill="${body}" opacity=".75" ${sw}/>`;
+      q += `<path d="${path}" fill="none" stroke="${body}" stroke-width=".03" stroke-linecap="round"/>`;
+      if (on) q += `<path d="${path}" transform="translate(0 .035)" fill="none" stroke="${scr}" stroke-opacity=".28" stroke-width=".07" stroke-linecap="round"/>`;
+      q += `<path d="${path}" transform="translate(0 .017)" fill="none" stroke="${scr}" stroke-width=".01" stroke-linecap="round"/>`;
+    } else if (p.kind === 'laptop') {
+      q = `<rect x="${-w / 2}" y="${-dp / 2}" width="${w}" height="${dp}" rx=".012" fill="${body}" ${sw}/><rect x="${-w / 2 + .02}" y="${-dp / 2 + .03}" width="${w - .04}" height="${dp * .45}" rx=".006" fill="#3a3e45"/><line x1="${-w / 2 + .01}" y1="${-dp / 2 - .004}" x2="${w / 2 - .01}" y2="${-dp / 2 - .004}" stroke="${scr}" stroke-width=".012"/>`;
+    } else if (p.kind === 'case') {
+      q = `<rect x="${-w / 2}" y="${-dp / 2}" width="${w}" height="${dp}" rx=".012" fill="${body}" ${sw}/><line x1="${-w / 2 + .02}" y1="${dp / 2 - .012}" x2="${w / 2 - .02}" y2="${dp / 2 - .012}" stroke="${edge}" stroke-width=".006"/><circle cx="0" cy="${dp / 2 - .03}" r=".014" fill="${on ? '#3ddc84' : na ? '#9aa0a8' : '#4a2f2f'}"/>`;
+      if (on) q += `<circle cx="0" cy="${dp / 2 - .03}" r=".04" fill="#3ddc84" opacity=".25"/>`;
+    } else if (p.kind === 'keyboard') {
+      q = `<rect x="${-w / 2}" y="${-dp / 2}" width="${w}" height="${dp}" rx=".01" fill="${body}" ${sw}/><rect x="${-w / 2 + .012}" y="${-dp / 2 + .012}" width="${w - .024}" height="${dp - .024}" rx=".005" fill="${na ? '#a3a8b0' : '#3a3e45'}"/>`;
+    } else if (p.kind === 'mouse') {
+      q = `<ellipse cx="0" cy="0" rx="${w / 2}" ry="${dp / 2}" fill="${body}" ${sw}/><line x1="0" y1="${-dp / 2 + .01}" x2="0" y2="${-dp * .1}" stroke="${edge}" stroke-width=".005"/>`;
+    } else {   // Lautsprecher, Subwoofer, Soundbar
+      q = `<rect x="${-w / 2}" y="${-dp / 2}" width="${w}" height="${dp}" rx=".012" fill="${body}" ${sw}/>`;
+      if (p.kind === 'soundbar') q += `<line x1="${-w / 2 + .03}" y1="${dp / 2 - .015}" x2="${w / 2 - .03}" y2="${dp / 2 - .015}" stroke="${edge}" stroke-width=".01" stroke-dasharray=".02 .012"/>`;
+      else q += `<circle cx="0" cy="${(dp * .1).toFixed(3)}" r="${(Math.min(w, dp) * .3).toFixed(3)}" fill="#15171a" ${sw}/>`;
+    }
+    g += `<g transform="translate(${num(p.dx)} ${num(p.dy)}) rotate(${num(p.rot)})">${q}</g>`;
+  });
+  return `<g transform="translate(${num(d.x)} ${num(d.y)}) rotate(${num(d.rotate)})" opacity="${na ? .7 : 1}" pointer-events="none">${g}</g>`;
+};
+// ---------------------------------------------------------------- Vorlage (Hintergrundplan zum Nachzeichnen)
+let TPL_ON = (() => { try { return localStorage.getItem('haus-grundriss:vorlage') !== '0'; } catch (e) { return true; } })();
+// Plan-Bild in Linien umwandeln: heller Hintergrund wird durchsichtig, dunkle Linien werden hell (für den dunklen Editor)
+const tplLines = cv => {
+  const g = cv.getContext('2d'), im = g.getImageData(0, 0, cv.width, cv.height), d = im.data;
+  for (let i = 0; i < d.length; i += 4) { const l = .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2], a = Math.min(255, (255 - l) * 1.7) * (d[i + 3] / 255); d[i] = 230; d[i + 1] = 233; d[i + 2] = 238; d[i + 3] = a; }
+  g.putImageData(im, 0, 0); return cv;
+};
+// dünne Linien beim Verkleinern erhalten: Linien um ~2 px verbreitern (Maximum-Filter über den Alphakanal)
+const tplThicken = (cv, r) => {
+  if (!(r > 0)) return cv; const W = cv.width, H = cv.height, g = cv.getContext('2d'), im = g.getImageData(0, 0, W, H), d = im.data, A = new Uint8ClampedArray(W * H), B = new Uint8ClampedArray(W * H);
+  for (let i = 0; i < W * H; i++) A[i] = d[i * 4 + 3];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let m = 0; for (let k = -r; k <= r; k++) { const xx = x + k; if (xx >= 0 && xx < W) { const v = A[y * W + xx]; if (v > m) m = v; } } B[y * W + x] = m; }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let m = 0; for (let k = -r; k <= r; k++) { const yy = y + k; if (yy >= 0 && yy < H) { const v = B[yy * W + x]; if (v > m) m = v; } } d[(y * W + x) * 4 + 3] = m; }
+  g.putImageData(im, 0, 0); return cv;
+};
+const tplSvg = (t, u) => {
+  if (!t || !t.src) return '';
+  const w = num(t.w, 10), h = w * num(t.ar, .7), x = num(t.x), y = num(t.y), cx = x + w / 2, cy = y + h / 2;
+  return `<image href="${esc(t.src)}" x="${x}" y="${y}" width="${w}" height="${h}" preserveAspectRatio="none" opacity="${clamp(num(t.opacity, .55), .05, 1)}" transform="rotate(${num(t.rot)} ${cx} ${cy})" ${t.invert ? 'style="filter:invert(1) hue-rotate(180deg)"' : ''} pointer-events="none"/>`;
+};
+// Umriss der Vorlage in Metern (Drehung berücksichtigt)
+const tplBBox = t => {
+  const w = num(t.w, 10), h = w * num(t.ar, .7), a = num(t.rot) * Math.PI / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a)), hw = (w * c + h * s) / 2, hh = (w * s + h * c) / 2, cx = num(t.x) + w / 2, cy = num(t.y) + h / 2;
+  return [cx - hw, cy - hh, cx + hw, cy + hh];
+};
+// DXF (ASCII) → Linien; DWG muss vorher als DXF oder PDF gespeichert werden
+const dxfParse = txt => {
+  const L = txt.split(/\r?\n/), pr = []; for (let i = 0; i + 1 < L.length; i += 2) pr.push([L[i].trim(), L[i + 1].trim()]);
+  let ins = 0; const blocks = {}, ents = []; let sec = '', cur = null, blk = null, poly = null;
+  const push = e => { if (blk) blk.ents.push(e); else if (sec === 'ENTITIES') ents.push(e); };
+  for (let i = 0; i < pr.length; i++) {
+    const [c, v] = pr[i];
+    if (c === '0' && v === 'SECTION') { sec = (pr[i + 1] || [])[1] || ''; continue; }
+    if (c === '0' && v === 'ENDSEC') { sec = ''; continue; }
+    if (sec === 'HEADER' && c === '9' && v === '$INSUNITS') { ins = parseInt((pr[i + 1] || [])[1], 10) || 0; continue; }
+    if (sec !== 'ENTITIES' && sec !== 'BLOCKS') continue;
+    if (c === '0') {
+      if (cur && cur.t !== 'VERTEX') push(cur);
+      if (v === 'BLOCK') { blk = { name: '', bx: 0, by: 0, ents: [] }; cur = { t: 'BLOCKHDR' }; continue; }
+      if (v === 'ENDBLK') { if (blk) blocks[blk.name] = blk; blk = null; cur = null; continue; }
+      if (v === 'SEQEND') { if (poly) push(poly); poly = null; cur = null; continue; }
+      if (v === 'VERTEX' && poly) { cur = { t: 'VERTEX' }; poly.pts.push(cur); continue; }
+      cur = { t: v, pts: [], x: 0, y: 0 }; if (v === 'POLYLINE') { poly = cur; cur = null; } continue;
+    }
+    const o = cur || (poly && !cur ? poly : null); if (!o) continue; const n = parseFloat(v);
+    if (o.t === 'BLOCKHDR') { if (c === '2') blk.name = v; if (c === '10') blk.bx = n; if (c === '20') blk.by = n; continue; }
+    if (o.t === 'LWPOLYLINE') { if (c === '10') o.pts.push([n, 0]); else if (c === '20' && o.pts.length) o.pts[o.pts.length - 1][1] = n; else if (c === '70') o.closed = (parseInt(v, 10) & 1) === 1; continue; }
+    if (o.t === 'POLYLINE') { if (c === '70') o.closed = (parseInt(v, 10) & 1) === 1; continue; }
+    if (c === '10') o.x = n; else if (c === '20') o.y = n; else if (c === '11') o.x2 = n; else if (c === '21') o.y2 = n; else if (c === '40') o.r = n; else if (c === '50') o.a1 = n; else if (c === '51') o.a2 = n;
+    else if (c === '41') o.sx = n; else if (c === '42') o.sy = n; else if (c === '2') o.name = v;
+  }
+  if (cur && cur.t !== 'VERTEX') push(cur);
+  if (poly) poly.pts = poly.pts.map(q => [q.x, q.y]);
+  // Polylinien: VERTEX → Punkte
+  const fixP = e => { if (e.t === 'POLYLINE') e.pts = e.pts.map(q => Array.isArray(q) ? q : [q.x, q.y]); };
+  ents.forEach(fixP); Object.values(blocks).forEach(b => b.ents.forEach(fixP));
+  const segs = [], tf = (m, x, y) => [m[0] * x + m[1] * y + m[4], m[2] * x + m[3] * y + m[5]];
+  const mul = (A, B) => [A[0] * B[0] + A[1] * B[2], A[0] * B[1] + A[1] * B[3], A[2] * B[0] + A[3] * B[2], A[2] * B[1] + A[3] * B[3], A[0] * B[4] + A[1] * B[5] + A[4], A[2] * B[4] + A[3] * B[5] + A[5]];
+  const draw = (list, m, depth) => list.forEach(e => {
+    const P = q => tf(m, q[0], q[1]);
+    if (e.t === 'LINE') segs.push([P([e.x, e.y]), P([e.x2, e.y2])]);
+    else if ((e.t === 'LWPOLYLINE' || e.t === 'POLYLINE') && e.pts.length > 1) { const q = e.pts.map(P); for (let k = 1; k < q.length; k++) segs.push([q[k - 1], q[k]]); if (e.closed) segs.push([q[q.length - 1], q[0]]); }
+    else if (e.t === 'CIRCLE' || e.t === 'ARC') { const a1 = e.t === 'ARC' ? (e.a1 || 0) : 0, a2 = e.t === 'ARC' ? (e.a2 || 360) : 360, sp = ((a2 - a1) % 360 + 360) % 360 || 360, n = Math.max(8, Math.ceil(sp / 10)); let pv = null;
+      for (let k = 0; k <= n; k++) { const a = (a1 + sp * k / n) * Math.PI / 180, q = P([e.x + e.r * Math.cos(a), e.y + e.r * Math.sin(a)]); if (pv) segs.push([pv, q]); pv = q; } }
+    else if (e.t === 'INSERT' && depth < 4 && blocks[e.name]) { const b = blocks[e.name], r = (e.a1 || 0) * Math.PI / 180, sx = e.sx || 1, sy = e.sy || 1, c = Math.cos(r), sn = Math.sin(r);
+      const M = mul(m, [c * sx, -sn * sy, sn * sx, c * sy, e.x, e.y]); draw(b.ents, mul(M, [1, 0, 0, 1, -b.bx, -b.by]), depth + 1); }
+  });
+  draw(ents, [1, 0, 0, 1, 0, 0], 0);
+  const U = { 1: .0254, 2: .3048, 4: .001, 5: .01, 6: 1, 14: .1 }[ins] || 0;   // 0 = unbekannt
+  return { segs, unit: U };
+};
+// ---------------------------------------------------------------- Parteien / Wohneinheiten
+// plan.parties [{id,name,color}], plan.units [{id,name,party,color}], room.unit; plan.own = 'party:<id>' | 'unit:<id>' (eigene Sicht)
+const unitOwn = (P, cfg) => {
+  const U = P.units || []; if (!U.length) return null;
+  const own = (cfg && (cfg.einheit ? 'unit:' + cfg.einheit : cfg.partei ? 'party:' + cfg.partei : '')) || P.own || ''; if (!own) return null;
+  const [k, id] = own.split(':'); return new Set(U.filter(u => (k === 'unit' ? u.id === id : u.party === id)).map(u => u.id));
+};
+const segD = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy || 1e-9, t = clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2, 0, 1); return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy); };
+const polyD = (p, P) => Math.min(...P.map((a, i) => segD(p, a, P[(i + 1) % P.length])));
+const roomUnit = (fl, r) => r.unit || (r.part_of && (fl.rooms.find(x => x.id === r.part_of) || {}).unit) || '';
+// Sicht einer Partei: fremde Einheiten ausblenden ('aus') oder als Glasumriss ('glas')
+const unitFloor = (fl, own, mode) => {
+  if (!own || mode === 'an') return fl;
+  const other = r => { const u = roomUnit(fl, r); return u && !own.has(u); };
+  const out = fl.rooms.filter(other); if (!out.length) return fl;
+  const keep = fl.rooms.filter(r => !other(r)), inOut = p => out.some(r => r.points.length >= 3 && pip(p, r.points)) && !keep.some(r => r.points.length >= 3 && pip(p, r.points));
+  return Object.assign({}, fl, { rooms: keep, _glass: mode === 'glas' ? out : [], _unitF: true,
+    devices: fl.devices.filter(d => d.x == null || !inOut([num(d.x), num(d.y)])), furniture: fl.furniture.filter(m => !inOut([num(m.x), num(m.y)])),
+    openings: fl.openings.filter(o => { const q = [num(o.x), num(o.y)]; return keep.some(r => r.points.length >= 3 && (pip(q, r.points) || polyD(q, r.points) < .35)); }) });
+};
+// ---------------------------------------------------------------- Export / Import
+const EXP_DETAIL = { openings: 'Fenster und Türen', furniture: 'Möbel (inkl. 3D-Modell-Verweise)', devices: 'Geräte (Licht, Heizung, Sensoren, Tablets …)', pc: 'Arbeitsplätze (PC)', areas: 'Außenflächen und Wege', walls: 'Einzelne Wände', views: 'Ausschnitte (Raum-Tablets)', templates: 'Vorlagen (Hintergrundpläne – groß)', units: 'Parteien und Wohneinheiten', building: 'Gebäude-Daten (Mehrfamilienhaus)', style: 'Darstellung / Farben', entities: 'Entitäten behalten (nur für dieses HA sinnvoll)' };
+const ENT_KEYS = ['entity', 'tilt', 'humidity', 'temperature', 'climate', 'air_quality', 'area', 'user', 'cpu', 'ram', 'gpu', 'temp', 'power_entity', 'scanner', 'dashboard'];
+const stripEnts = o => { if (!o || typeof o !== 'object') return o; ENT_KEYS.forEach(k => delete o[k]); if (Array.isArray(o.status)) o.status = []; if (Array.isArray(o.actions)) o.actions.forEach(a => delete a.entity); if (Array.isArray(o.spots)) o.spots.forEach(q => delete q.entity); return o; };
+const expPlan = (P, scope, det, curFl, room) => {
+  const C = clone(P), D = k => !!det[k];
+  let floors = scope === 'haus' ? C.floors : C.floors.filter(f => f.id === (curFl && curFl.id));
+  if (scope.startsWith('einheit:') || scope.startsWith('raum:')) {
+    const id = scope.split(':')[1];
+    floors = floors.map(f => {
+      const sel = scope.startsWith('raum:') ? f.rooms.filter(r => r.id === id || r.part_of === id) : f.rooms.filter(r => roomUnit(f, r) === id);
+      if (!sel.length) return null; const ids = new Set(sel.map(r => r.id)), inS = q => sel.some(r => r.points.length >= 3 && pip(q, r.points)), nearS = q => sel.some(r => r.points.length >= 3 && (pip(q, r.points) || polyD(q, r.points) < .35));
+      return Object.assign({}, f, { rooms: f.rooms.filter(r => ids.has(r.id)), openings: f.openings.filter(o => nearS([num(o.x), num(o.y)])), devices: f.devices.filter(d => d.x == null ? false : inS(d.type === 'pc' ? [num(d.x), num(d.y)] : [num(d.x), num(d.y)])),
+        furniture: f.furniture.filter(m => inS([num(m.x), num(m.y)])), areas: [], walls: f.walls.filter(w => nearS(w.a) && nearS(w.b)) });
+    }).filter(Boolean);
+    if (scope.startsWith('einheit:')) { C.units = (C.units || []).filter(u => u.id === id); C.parties = (C.parties || []).filter(pt => C.units.some(u => u.party === pt.id)); }
+  }
+  floors.forEach(f => {
+    if (!D('openings')) f.openings = [];
+    if (!D('furniture')) f.furniture = [];
+    f.devices = f.devices.filter(d => d.type === 'pc' ? D('pc') : D('devices'));
+    if (!D('areas')) f.areas = [];
+    if (!D('walls')) f.walls = [];
+    if (!D('templates')) delete f.template;
+    if (!D('units')) f.rooms.forEach(r => delete r.unit);
+    if (!D('entities')) { f.rooms.forEach(stripEnts); f.openings.forEach(stripEnts); f.devices.forEach(stripEnts); }
+  });
+  const out = { grid: C.grid, wall: C.wall, floors };
+  if (D('style')) out.style = C.style;
+  if (D('views')) out.views = (C.views || []).filter(v => floors.some(f => f.id === v.floor));
+  if (D('units')) { out.units = C.units || []; out.parties = C.parties || []; if (D('entities') && C.own) out.own = C.own; }
+  if (D('building') && C.building) out.building = C.building;
+  return out;
 };
 const roomGrp = r => r.part_of || r.id;
 const hexA = (h, a) => { const n = parseInt(String(h || '#000').replace('#', '').replace(/^(.)(.)(.)$/, '$1$1$2$2$3$3'), 16); return isNaN(n) ? h : `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
@@ -358,6 +602,7 @@ const IC = {
   spot: 'M9 2h6v4H9zM7 6h10l-3 8h-4zM11 16h2v6h-2z',
   rope: 'M2 4h20v1.5H2zM5.25 5.5h1.5V8h-1.5zM11.25 5.5h1.5V8h-1.5zM17.25 5.5h1.5V8h-1.5zM4 8h4l-.8 4H4.8zM10 8h4l-.8 4h-2.4zM16 8h4l-.8 4h-2.4z',
   tablet: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM6 6v12h12V6z',
+  pc: 'M21 16H3V4h18m0-2H3c-1.11 0-2 .89-2 2v12a2 2 0 0 0 2 2h7v2H8v2h8v-2h-2v-2h7a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z',
 };
 const svgI = k => `<svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="${IC[k] || IC.dot}"/></svg>`;
 // eigenes Symbol (mdi:… über HA-<ha-icon>), sonst eingebautes SVG
@@ -708,11 +953,15 @@ function floorSvg(plan, fl, hass, u, edit, cfg = null, bx = null) {
   });
   // Gebäude: Nachbarwohnungen, Treppenhaus, Nachbarhaus (unter den eigenen Räumen)
   if (bx && bx.b && (!bx.b.floor || bx.b.floor === fl.id)) s += bldSvg(bx.b, bx.st, bb, u, bx);
+  // Fremde Wohneinheiten als Glasumriss (Sicht einer Partei)
+  (fl._glass || []).forEach(r => { if (r.points.length < 3 || r.part_of) return; s += `<path d="M${r.points.map(p => p.join(' ')).join('L')}Z" fill="#9cc4ff" fill-opacity=".04" stroke="#9cc4ff" stroke-opacity=".55" stroke-width=".03" stroke-dasharray=".12 .08" pointer-events="none"/>`; });
   // Böden
   fl.rooms.forEach((r, i) => {
     if (r.points.length < 3) return;
     s += `<path ${edit ? `data-k="room:${i}"` : ''} d="M${r.points.map(p => p.join(' ')).join('L')}Z" fill="url(#${u}${FLOORTYPES[r.floor] ? r.floor : 'wood'})"/>`;
   });
+  // Editor: Räume in der Farbe ihrer Wohneinheit tönen
+  if (edit && (plan.units || []).length) fl.rooms.forEach(r => { const un = roomUnit(fl, r), U = un && plan.units.find(x => x.id === un); if (U && r.points.length >= 3) s += `<path d="M${r.points.map(p => p.join(' ')).join('L')}Z" fill="${U.color || '#4dc3ff'}" fill-opacity=".22" stroke="${U.color || '#4dc3ff'}" stroke-opacity=".7" stroke-width=".025" pointer-events="none"/>`; });
   // Realistisch: weiche Schatten an den Wandkanten (Umgebungsverdeckung) + leichter Lichtverlauf über den Boden
   if (real) fl.rooms.forEach((r, i) => {
     if (r.points.length < 3 || r.floor === 'outdoor') return;
@@ -756,6 +1005,8 @@ function floorSvg(plan, fl, hass, u, edit, cfg = null, bx = null) {
   if (real && fl.furniture.length) s += `<g filter="url(#${u}fsh)">`;
   fl.furniture.forEach((m, k) => { s += furnSvg(m, k, edit); });
   if (real && fl.furniture.length) s += '</g>';
+  // Arbeitsplätze (PC)
+  fl.devices.forEach(d => { if (d.type === 'pc') s += pcSvg(d, states); });
   // Seilsysteme: Linienzüge + Spots (Richtung als Strich, Farbe je eigenem Zustand)
   fl.devices.forEach((d, i) => {
     if (d.type !== 'light' || d.lamp !== 'rope') return;
@@ -831,6 +1082,8 @@ function floorSvg(plan, fl, hass, u, edit, cfg = null, bx = null) {
     if (pz) { const pc = pz === 'alarm' ? '#ff3b3b' : '#ff8a3d', hl = op.length / 2 + .3; s += `<g transform="translate(${op.x} ${op.y}) rotate(${op.rotate || 0})" pointer-events="none"><rect x="${-hl}" y="-.45" width="${hl * 2}" height=".9" rx=".45" fill="${pc}" stroke="${pc}" stroke-width=".03"><animate attributeName="fill-opacity" values=".75;.1;.75" dur="${pz === 'alarm' ? '.9s' : '1.6s'}" repeatCount="indefinite"/><animate attributeName="stroke-opacity" values="1;.2;1" dur="${pz === 'alarm' ? '.9s' : '1.6s'}" repeatCount="indefinite"/></rect></g>`; }
     s += openingSvg(op, op.entity ? contactState(states, op) : 'na', walls, k, edit, plan.style || {});
   });
+  // Vorlage (Hintergrundplan) halbtransparent obenauf: in der Anzeige nur wenn ausdrücklich gewünscht; im Editor eigene Ebene (_editRender)
+  if (!edit && fl.template && fl.template.show_view && !(cfg && (cfg.vorlage === false || cfg.template === false))) s += tplSvg(fl.template, u);
   return s;
 }
 
@@ -1039,7 +1292,9 @@ const CSS = `
 .bt .dotq{width:1.05em;height:1.05em;border-radius:50%;background:#3a3e48;border:1px solid #80858f;color:#c9ccd2;font:700 .62em/1 Rajdhani,sans-serif;display:grid;place-items:center}
 .bt.unk{opacity:.7}.bt.rpa{opacity:.35}
 .acc{position:absolute;transform:translate(-50%,-50%);aspect-ratio:1;border-radius:50%;background:radial-gradient(rgba(163,107,255,.2),rgba(163,107,255,.04) 70%);border:1px dashed rgba(163,107,255,.5);pointer-events:none!important}
-.sugl{display:flex;flex-wrap:wrap;gap:6px}.sugl .btn.sm{padding:4px 8px;font-size:12px}
+.sugl{display:flex;flex-wrap:wrap;gap:6px}
+.unr{align-items:end}.unr .cl{flex:0 0 64px}.unr .cl input{height:30px;padding:2px}.unb{border:1px solid #33363d;border-radius:10px;padding:6px 8px;margin:6px 0}
+.pcpl.on{border-color:#4dc3ff}.pcpe,.pcae{border:1px solid #33363d;border-radius:10px;padding:8px;margin:4px 0 8px;background:rgba(255,255,255,.02)}.btns.pcadd{flex-wrap:wrap}.sugl .btn.sm{padding:4px 8px;font-size:12px}
 .blem{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:30;padding:16px}
 .blem .box{background:#1b1d20;color:#e3e5e9;border:1px solid #33363d;border-radius:16px;width:min(560px,100%);max-height:88vh;overflow:auto;padding:16px;font-family:Roboto,system-ui,sans-serif;--secondary-background-color:#24272c;--primary-color:#4dc3ff;--divider-color:#33363d;--success-color:#3ddc84}
 .blem .fuss{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:12px}
@@ -1063,6 +1318,16 @@ const CSS = `
 .lcd.alarm{color:#ff3b3b!important;animation:hpl 1s infinite}@keyframes hpl{50%{box-shadow:inset 0 2px 6px #000,0 0 10px rgba(255,59,59,.6)}}
 .opi{font-family:Rajdhani,'Segoe UI',sans-serif}
 .room b.ar{pointer-events:auto;cursor:pointer}
+.dv.pcna{cursor:default}.dv.pcna .ic{border-style:dashed;opacity:.75}
+.pcx{position:absolute;top:100%;left:50%;transform:translateX(-50%);margin-top:.25em;display:flex;flex-direction:column;align-items:center;gap:.2em;pointer-events:none}.pcx.nmd{margin-top:1.45em}
+.pcu{font:700 .72em Rajdhani,sans-serif;letter-spacing:.06em;padding:.05em .55em;border-radius:.8em;background:rgba(20,22,26,.9);border:1px solid var(--c);color:var(--c);white-space:nowrap}.pcu.na{border-style:dashed;color:#8c919a;border-color:#8c919a}
+.pcl{display:flex;flex-direction:column;gap:.12em;padding:.25em .4em;border-radius:.5em;background:rgba(20,22,26,.9);border:1px solid #33363d}
+.pcl span{display:grid;grid-template-columns:2.2em 3.4em 2.4em;align-items:center;gap:.3em;font:600 .62em Rajdhani,sans-serif;color:#aeb2b9}.pcl i{font-style:normal;color:#8c919a}.pcl em{height:.45em;border-radius:.3em;background:#2a2d33;overflow:hidden;display:block}.pcl u{display:block;height:100%;border-radius:.3em}.pcl b{text-align:right;font-weight:600;color:#e3e5e9}
+.pci .pcuser{display:flex;align-items:center;gap:8px;margin:8px 0;font:500 16px Roboto,system-ui,sans-serif;color:#c9ccd2}.pci .pcuser svg{width:20px;height:20px;fill:#8c919a}
+.pcbars{display:flex;flex-direction:column;gap:6px;margin:10px 0}.pcb{display:grid;grid-template-columns:118px 1fr 64px;align-items:center;gap:10px;font:600 14px Rajdhani,sans-serif;color:#aeb2b9;cursor:pointer}.pcb em{height:9px;border-radius:5px;background:#2a2d33;overflow:hidden;display:block}.pcb u{display:block;height:100%;border-radius:5px}.pcb b{text-align:right;color:#e3e5e9;font-weight:600}
+.pcacts{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin:12px 0 4px}
+.pcab{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;border:1px solid #33363d;background:#24272c;color:#e3e5e9;font:600 15px Rajdhani,sans-serif;cursor:pointer;text-align:left}.pcab svg{width:20px;height:20px;fill:currentColor;flex:none}.pcab:hover{border-color:#4dc3ff}
+.pcab.ask{border-color:#ff6b6b;color:#ff6b6b;background:rgba(255,107,107,.08)}.pcab.na{opacity:.4;cursor:default}
 .ari h4{margin:14px 0 4px;font:700 13px Rajdhani,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#8a8f98}.ari h4 small{opacity:.6;margin-left:4px}
 .arr{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:9px;cursor:pointer;font:500 15px Roboto,system-ui,sans-serif}.arr:hover{background:#24272c}
 .arr .led{width:9px;height:9px;border-radius:50%;background:#4a4e56;flex:none}.arr.on .led{background:#ffc94d;box-shadow:0 0 8px #ffc94d}.arr.na{opacity:.45}
@@ -1133,7 +1398,7 @@ class HausGrundriss extends HTMLElement {
     if (this._kids) Object.values(this._kids).forEach(k => { k.hass = h; });
     if (first) return this._render(true);
     if (this._edit) { this._editRender(); return; }
-    if (this._opOpen && this._opOpen.area && Date.now() - (this._arT || 0) > 1000) { this._arT = Date.now(); this._areaInfo(this._opOpen); }
+    if (this._opOpen && (this._opOpen.area || this._opOpen.pc) && Date.now() - (this._arT || 0) > 1000) { this._arT = Date.now(); this._opInfo(this._opOpen); }
     const sig = this._watch().map(id => { const s = h.states[resolveEnt(h.states, id)]; return s ? s.last_updated + s.state : '-'; }).join('|');
     if (sig !== this._sig) { this._sig = sig; this._paint(); if (this._opOpen) this._opInfo(this._opOpen); }
   }
@@ -1158,8 +1423,15 @@ class HausGrundriss extends HTMLElement {
     const P = this._plan; if (!P) return null;
     const v = this._viewObj();
     const id = v ? v.floor : this._floor || this._cfg.floorId || (P.floors.find(f => f.devices.some(d => hereMatch(d, this._cfg))) || {}).id;
-    return P.floors.find(f => f.id === id) || P.floors[0];
+    const f = P.floors.find(x => x.id === id) || P.floors[0];
+    if (this._edit || !f) return f;
+    const own = unitOwn(P, this._cfg), mode = this._unitMode(); if (!own || mode === 'an') return f;
+    const k = mode + '|' + [...own].join(','), c = this._ufC || (this._ufC = new WeakMap()), hit = c.get(f);
+    if (hit && hit.k === k) return hit.f;
+    const r = unitFloor(f, own, mode); c.set(f, { k, f: r }); return r;
   }
+  // fremde Wohneinheiten: an | glas | aus (Karte einheiten:, sonst Knopf in der Leiste, sonst glas)
+  _unitMode() { const c = this._cfg || {}, v = c.einheiten ?? c.units_show; if (v) return String(v); try { const x = localStorage.getItem('haus-grundriss:einheiten'); if (x) return x; } catch (e) { /* egal */ } return 'glas'; }
   // 3D-Ansicht: Karte ansicht: 3d (oder Umschalter in der Leiste); nicht für mehrere Etagen / Bausteine außer plan
   _btn3d() { const c = this._cfg || {}, v = c.knopf3d ?? c.button_3d; return c.view ? v === true : v !== false; }
   _dimKey() { return 'haus-grundriss:ansicht:' + ((this._cfg || {}).view || 'plan'); }
@@ -1268,7 +1540,7 @@ class HausGrundriss extends HTMLElement {
     const fl = this._fl(); if (!fl) return [];
     const ids = [], c = this._cfg;
     if (this._multi()) { this._floors().forEach(f => f.openings.forEach(o => ids.push(o.entity, o.tilt))); return ids.concat(c.alarm_entity).filter(Boolean); }
-    fl.openings.forEach(o => ids.push(o.entity, o.tilt)); fl.devices.forEach(d => { ids.push(d.entity, d.humidity); (d.spots || []).forEach(q => ids.push(q.entity)); });
+    fl.openings.forEach(o => ids.push(o.entity, o.tilt)); fl.devices.forEach(d => { ids.push(d.entity, d.humidity); (d.spots || []).forEach(q => ids.push(q.entity)); if (d.type === 'pc') ids.push(...pcSrc(d), d.power_entity, d.user, d.cpu, d.ram, d.gpu, d.temp); });
     fl.rooms.forEach(r => ids.push(r.temperature, r.humidity, r.air_quality, r.climate));
     if (this._is3d() || isReal(this._plan, c)) ids.push('sun.sun', weatherEnt(this._hass && this._hass.states, c));
     if (c._win) { ids.push(c.alarm_entity); const re = this._roomEnts(fl); Object.values(re).forEach(e => ids.push(...e.licht, ...e.bewegung)); }
@@ -1349,20 +1621,7 @@ class HausGrundriss extends HTMLElement {
     const aid = r && haArea(h, r); if (!aid) { this._opClose(); return; }
     if (!this._opOpen || this._opOpen.area !== ref.area) this._arMore = false;
     this._opOpen = ref;
-    let m = this._opHost && this._opHost.shadowRoot.getElementById('opm');
-    if (!m) {
-      const hh = this._opHost = document.createElement('div'); hh.style.cssText = 'position:fixed;inset:0;z-index:9000';
-      hh.attachShadow({ mode: 'open' }).innerHTML = `<style>${CSS}</style>`;
-      m = document.createElement('div'); m.id = 'opm'; m.className = 'blem'; hh.shadowRoot.appendChild(m); document.body.appendChild(hh);
-      m.addEventListener('click', e => {
-        const tg = e.target.closest('[data-tog]'); if (tg) { e.stopPropagation(); this._hass.callService('homeassistant', 'toggle', { entity_id: tg.dataset.tog }); return; }
-        const mo = e.target.closest('[data-mehr]'); if (mo) { this._arMore = !this._arMore; if (this._opOpen) this._opInfo(this._opOpen); return; }
-        const b = e.target.closest('[data-x],[data-more],[data-nav]');
-        if (b && b.dataset.nav) { history.pushState(null, '', b.dataset.nav); window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } })); }
-        if (b && b.dataset.more) this._more(b.dataset.more);
-        if (e.target === m || b) this._opClose();
-      });
-    }
+    const m = this._popHost();
     const st = h.states || {}, A = h.areas[aid], { G, rest } = areaGroups(h, aid), an = normN(A.name);
     const nm = id => { const S = st[id], f = String((S && S.attributes.friendly_name) || id); const k = f.toLowerCase().startsWith(A.name.toLowerCase() + ' ') ? f.slice(A.name.length + 1) : f; return k || f; };
     const val = id => { const S = st[id]; if (!S) return '–'; try { if (h.formatEntityState) return h.formatEntityState(S); } catch (e) { /* egal */ } return S.state + (S.attributes.unit_of_measurement ? ' ' + S.attributes.unit_of_measurement : ''); };
@@ -1376,10 +1635,75 @@ class HausGrundriss extends HTMLElement {
       ${body || '<p class="sn">Diesem Bereich sind in Home Assistant noch keine Geräte zugeordnet.</p>'}
       <div class="fuss"><span></span>${admin ? `<button class="btn" data-nav="/config/areas/area/${esc(aid)}">Bereich in HA öffnen</button>` : ''}<button class="btn" data-x>Schließen</button></div></div>`;
   }
+  // Popup-Fenster für Bereich und Arbeitsplatz (eigener Shadow-Root an document.body)
+  _popHost() {
+    if (this._opHost && this._opHost._kind !== 'pop') { this._opHost.remove(); this._opHost = null; }
+    let m = this._opHost && this._opHost.shadowRoot.getElementById('opm'); if (m) return m;
+    const hh = this._opHost = document.createElement('div'); hh._kind = 'pop'; hh.style.cssText = 'position:fixed;inset:0;z-index:9000';
+    hh.attachShadow({ mode: 'open' }).innerHTML = `<style>${CSS}</style>`;
+    m = document.createElement('div'); m.id = 'opm'; m.className = 'blem'; hh.shadowRoot.appendChild(m); document.body.appendChild(hh);
+    m.addEventListener('click', e => {
+      const tg = e.target.closest('[data-tog]'); if (tg) { e.stopPropagation(); this._hass.callService('homeassistant', 'toggle', { entity_id: tg.dataset.tog }); return; }
+      const pa = e.target.closest('[data-pcact]'); if (pa) { e.stopPropagation(); this._pcAct(+pa.dataset.pcact); return; }
+      const mo = e.target.closest('[data-mehr]'); if (mo) { this._arMore = !this._arMore; if (this._opOpen) this._opInfo(this._opOpen); return; }
+      const b = e.target.closest('[data-x],[data-more],[data-nav]');
+      if (b && b.dataset.nav) { history.pushState(null, '', b.dataset.nav); window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } })); }
+      if (b && b.dataset.more) this._more(b.dataset.more);
+      if (e.target === m || b) this._opClose();
+    });
+    clearInterval(this._opT); this._opT = setInterval(() => this._opOpen ? this._opInfo(this._opOpen) : clearInterval(this._opT), 15000);
+    return m;
+  }
+  _pcFind(id) { let r = null; (this._plan ? this._plan.floors : []).some(f => { const d = f.devices.find(x => x.type === 'pc' && x.id === id); if (d) r = { d, f }; return !!d; }); return r; }
+  _pcLoadVis(d) { const v = d.load_show || 'aus', z = !!(this._cfg && this._cfg._zoom); return v === 'immer' || (v === 'plan' && !z) || (v === 'zoom' && z); }
+  _pcMarker(d, st, posStyle, extraCls, dataK, nm) {
+    const stt = pcState(st, d), on = stt === 'on', col = on ? '#3ddc84' : stt === 'off' ? '#ff6b6b' : '#8c919a';
+    const u = on ? pcUser(st, d) : '', act = dataK || stt === 'na' ? '' : `data-act="pc:${esc(d.id || '')}"`;
+    let ld = '';
+    if (on && !dataK && this._pcLoadVis(d)) {
+      const B = [['CPU', d.cpu], ['RAM', d.ram], ['GPU', d.gpu]].map(([n, id]) => [n, pcNum(st, id)]).filter(x => x[1] != null);
+      if (B.length) ld = `<div class="pcl">${B.map(([n, v]) => `<span><i>${n}</i><em><u style="width:${Math.max(2, Math.min(100, v)).toFixed(0)}%;background:${pcLoadCol(v)}"></u></em><b>${Math.round(v)}%</b></span>`).join('')}</div>`;
+    }
+    const tag = stt === 'na' ? (dataK ? '<div class="pcu na">nicht eingerichtet</div>' : '') : `<div class="pcu ${on ? 'on' : 'off'}">${on ? (u ? esc(u) : 'AN') : 'AUS'}</div>`;
+    return `<div class="dv pc ${extraCls}${stt === 'na' ? ' pcna' : ''}" ${act} ${dataK} style="${posStyle};--c:${col};--g:${on ? 'rgba(61,220,132,.4)' : 'transparent'}"><div class="ic${stt === 'na' ? ' na' : ''}">${svgI('pc')}</div>${nm}<div class="pcx${nm ? ' nmd' : ''}">${tag}${ld}</div></div>`;
+  }
+  _pcInfo(ref) {
+    const h = this._hass, R = h && this._pcFind(ref.pc); if (!R) { this._opClose(); return; }
+    const d = R.d, st = h.states || {}, stt = pcState(st, d); if (stt === 'na') { this._opClose(); return; }
+    if (!this._opOpen || this._opOpen.pc !== ref.pc) this._pcConf = null;
+    this._opOpen = ref; const m = this._popHost(), on = stt === 'on';
+    const since = pcSince(st, d), u = pcUser(st, d), fl = R.f, rm = fl.rooms.find(r => r.points.length >= 3 && pip(pcAnchor(d), r.points));
+    const bars = [['Prozessor', d.cpu, '%'], ['Arbeitsspeicher', d.ram, '%'], ['Grafik', d.gpu, '%'], ['Temperatur', d.temp, '°C']].map(([n, id, un]) => [n, id, pcNum(st, id), un]).filter(x => x[1]);
+    const acts = (d.actions || []).map((a, i) => Object.assign({ i }, a)).filter(a => a.entity && (a.when === 'immer' || (a.when === 'aus' ? !on : on)));
+    const cf = this._pcConf && Date.now() - this._pcConf.t < 6000 ? this._pcConf.i : -1;
+    m.innerHTML = `<div class="box opi pci" style="--c:${on ? '#3ddc84' : '#ff6b6b'}"><h3>${esc(d.name || 'Arbeitsplatz')}</h3><div class="rm">Arbeitsplatz${rm ? ' · ' + esc(rm.name || rm.id) : ''}${this._plan.floors.length > 1 ? ' · ' + esc(fl.name) : ''}</div>
+      <div class="stt"><span class="led"></span>${on ? 'EINGESCHALTET' : 'AUSGESCHALTET'}</div>
+      <div class="sn">${since ? `${on ? 'an' : 'aus'} seit ${esc(sinceTxt(since))}` : ''}</div>
+      ${on ? `<div class="pcuser">${svgI('person')}<span>${u ? `Angemeldet: <b>${esc(u)}</b>` : 'Niemand angemeldet'}</span></div>` : ''}
+      ${on && bars.length ? `<div class="pcbars">${bars.map(([n, id, v, un]) => `<div class="pcb" data-more="${esc(id)}"><span>${n}</span><em>${v != null && un === '%' ? `<u style="width:${Math.max(1, Math.min(100, v)).toFixed(0)}%;background:${pcLoadCol(v)}"></u>` : ''}</em><b>${v != null ? (un === '%' ? Math.round(v) + ' %' : v.toFixed(1) + ' ' + un) : '–'}</b></div>`).join('')}</div>` : ''}
+      ${acts.length ? `<div class="pcacts">${acts.map(a => { const I = PC_ACT[a.icon] || PC_ACT.custom, ask = cf === a.i, x = st[a.entity], na = !x || x.state === 'unavailable';
+        return `<button class="pcab${ask ? ' ask' : ''}${na ? ' na' : ''}" data-pcact="${a.i}" ${na ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="${I[1]}"/></svg><span>${ask ? 'Wirklich? Nochmal tippen' : esc(a.name || I[0])}</span></button>`; }).join('')}</div>` : `<p class="sn">${on ? 'Keine Aktionen eingerichtet.' : 'Zum Einschalten ist keine Aktion eingerichtet (z. B. Wake-on-LAN).'}</p>`}
+      <div class="fuss"><span></span>${pcSrc(d)[0] ? `<button class="btn" data-more="${esc(resolveEnt(st, pcSrc(d)[0]))}">Verlauf</button>` : ''}<button class="btn" data-x>Schließen</button></div></div>`;
+  }
+  _pcAct(i) {
+    const R = this._opOpen && this._opOpen.pc && this._pcFind(this._opOpen.pc), a = R && (R.d.actions || [])[i]; if (!a || !a.entity) return;
+    if (a.confirm !== false && ['power', 'restart', 'sleep'].includes(a.icon) || a.confirm === true) {
+      if (!this._pcConf || this._pcConf.i !== i || Date.now() - this._pcConf.t > 6000) { this._pcConf = { i, t: Date.now() }; this._pcInfo(this._opOpen); return; }
+    }
+    this._pcConf = null;
+    const id = a.entity, dm = id.split('.')[0], H = this._hass;
+    if (dm === 'button' || dm === 'input_button') H.callService(dm, 'press', { entity_id: id });
+    else if (dm === 'script' || dm === 'scene') H.callService(dm, 'turn_on', { entity_id: id });
+    else if (dm === 'automation') H.callService('automation', 'trigger', { entity_id: id });
+    else if (['switch', 'input_boolean', 'light', 'fan'].includes(dm)) H.callService(dm, a.icon === 'wake' ? 'turn_on' : 'toggle', { entity_id: id });
+    else H.callService('homeassistant', 'toggle', { entity_id: id });
+    const b = this._opHost && this._opHost.shadowRoot.querySelector(`[data-pcact="${i}"] span`); if (b) b.textContent = '✓ gesendet';
+  }
   _opClose() { this._opOpen = null; clearInterval(this._opT); if (this._opHost) { this._opHost.remove(); this._opHost = null; } }
   _opInfo(ref) {
-    const fl = this._plan && this._plan.floors.find(f => f.id === ref.f), o = fl && fl.openings[ref.i];
+    const fl0 = this._fl(), fl = fl0 && fl0.id === ref.f ? fl0 : this._plan && this._plan.floors.find(f => f.id === ref.f), o = fl && fl.openings[ref.i];
     if (ref && ref.area) return this._areaInfo(ref);
+    if (ref && ref.pc) return this._pcInfo(ref);
     let m = this._opHost && this._opHost.shadowRoot.getElementById('opm');
     if (!o) { this._opClose(); return; }
     this._opOpen = ref;
@@ -1430,6 +1754,7 @@ class HausGrundriss extends HTMLElement {
       <button class="btn ${labels ? 'on' : ''}" data-a="labels">Namen</button>
       ${(c.knopf_kuerzel ?? c.ids_button) !== false && this._plan && this._plan.floors.some(f => f.openings.some(o => o.entity)) ? (() => { const iv = this._ids ?? c.ids ?? ((P.style || {}).ids === false ? false : undefined), on = (labels && iv !== false) || iv === true; return `<button class="btn ${on ? 'on' : ''}" data-a="ids" title="Kürzel der Fenster und Türen (T1, F1 …) ein-/ausblenden">T1·F1</button>`; })() : ''}
       ${(c.knopf_raeume ?? c.rooms_button) !== false ? `<button class="btn ${this._rnOn(labels) ? 'on' : ''}" data-a="rnames" title="Raumnamen ein-/ausblenden">Räume</button>` : ''}
+      ${unitOwn(P, c) && !(c.einheiten ?? c.units_show) && (c.knopf_einheiten ?? c.units_button) !== false ? (() => { const m = this._unitMode(); return `<button class="btn ${m !== 'an' ? 'on' : ''}" data-a="units" title="Fremde Wohneinheiten: ${m === 'glas' ? 'als Glasumriss' : m === 'aus' ? 'ausgeblendet' : 'normal'} (tippen zum Wechseln)">🏘 ${m === 'glas' ? 'Glas' : m === 'aus' ? 'Aus' : 'An'}</button>`; })() : ''}
       ${!this._multi() && (c.knopf3d ?? c.button_3d) !== false ? `<button class="btn ${this._is3d() ? 'on' : ''}" data-a="dim" title="Zwischen Grundriss (2D) und 3D-Ansicht wechseln">${this._is3d() ? '3D' : '2D'}</button>` : ''}
       ${!c._win && (this._bleWanted() || T === 'ebenen' || T === 'leiste') && !this._bleOff ? `<button class="btn ${this._bleModeGet() !== 'aus' ? 'on' : ''}" data-a="ble" title="BLE-Geräte im Plan: alle / nur hinzugefügte / aus">BLE: ${{ alle: 'Alle', bekannt: 'Meine', aus: 'Aus' }[this._bleModeGet()]}</button>` : ''}
       ${admin ? `<button class="btn" data-a="edit">✎ Bearbeiten</button>` : ''}</div>`;
@@ -1514,12 +1839,13 @@ class HausGrundriss extends HTMLElement {
     const nst2 = d.hide_name && nmK ? 'opacity:.35;' : '';
     const free = labels && name && nmFree ? `<div class="nm free${nmCls}" ${nmAttr}style="${nmFree};${nst}${nst2}">${esc(name)}</div>` : '';
     const nm = labels && name && !nmFree ? `<div class="nm${nmCls}" ${nmAttr}style="${nst}${nst2}">${esc(name)}</div>` : '';
-    if (!d.entity && !dataK && d.type !== 'tablet' && d.type !== 'bleproxy') return '';
+    if (!d.entity && !dataK && d.type !== 'tablet' && d.type !== 'bleproxy' && d.type !== 'pc') return '';
     return this._devCore(d, s, st, posStyle, extraCls, dataK, nm) + free;
   }
   _devCore(d, s, st, posStyle, extraCls, dataK, nm) {
     const act = dataK || d.type === 'bleproxy' ? '' : d.type === 'tablet' ? `data-act="nav:${esc(d.dashboard || '')}"` : (d.type === 'light' || d.type === 'switch') && d.tap !== 'more-info' ? `data-act="toggle:${esc(d.entity)}"` : `data-act="more:${esc(d.entity)}"`;
     const base = `class="dv ${extraCls}" ${act} ${dataK} style="${posStyle}`;
+    if (d.type === 'pc') return this._pcMarker(d, st, posStyle, extraCls, dataK, nm);
     if (!d.entity && !dataK && d.type !== 'tablet' && d.type !== 'bleproxy') return '';
     if (d.type === 'bleproxy') {
       const on = this._scOn(d.scanner, d.name), col = on ? '#3ddc84' : on === false ? '#ff5a5a' : '#979ca5';
@@ -1628,13 +1954,14 @@ class HausGrundriss extends HTMLElement {
     fl.devices.forEach((d, di) => {
       let x = num(d.x), y = num(d.y);
       [x, y] = pillPos(d);
+      if (d.type === 'pc' && !ed) [x, y] = pcAnchor(d);
       const nf = d.label_dx != null ? g.pos(x + num(d.label_dx), y + num(d.label_dy)) : null;
       if (ed) { h += this._devHtml(d, st, true, g.pos(x, y), S.t === 'dev' && S.i === di ? 'sel' : '', `data-k="${mountRot(d) != null ? 'pill' : 'dev'}:${di}"`, nf, `lbl:dev:${di}`); return; }
       if (d.type === 'bleproxy' && (this._cfg.ble_proxys === false || this._cfg.ble_proxies === false)) return;
       if (only && d.type !== 'tracker' && !devIn(d)) return;
       if (heatSet.has(d)) return;
       if (d.type === 'tablet' && (d.hide_icon ?? sty.tab_hide)) return;
-      if (fx) { const t = d.type, L0 = fx.lay; if (!((t === 'tablet' && (this._cfg.tablets === true || hereMatch(d, this._cfg))) || ((t === 'light' || t === 'switch') && L0.licht) || (t === 'climate' && L0.heizung) || (t === 'binary' && L0.bewegung) || (t === 'tracker' && L0.ble) || (t === 'sensor' && L0.werte))) return; }
+      if (fx && d.type !== 'pc') { const t = d.type, L0 = fx.lay; if (!((t === 'tablet' && (this._cfg.tablets === true || hereMatch(d, this._cfg))) || ((t === 'light' || t === 'switch') && L0.licht) || (t === 'climate' && L0.heizung) || (t === 'binary' && L0.bewegung) || (t === 'tracker' && L0.ble) || (t === 'sensor' && L0.werte))) return; }
       if (d.type === 'tracker') {
         const a = ((st[d.entity] || {}).attributes) || {};
         if (a.x == null || a.y == null) return;
@@ -1658,6 +1985,10 @@ class HausGrundriss extends HTMLElement {
     });
     fl.devices.forEach(d => {
       (d.spots || []).forEach((q, k) => { if (!q.entity) return; const ss = st[q.entity], on = isOn(ss), b = ss && ss.attributes && ss.attributes.brightness; add(roomName(num(q.x), num(q.y)), `<div class="r" data-act="more:${esc(q.entity)}" style="--c:${on ? lightCol(ss) : '#979ca5'}"><span class="led"></span><span class="n">${esc((ss && ss.attributes.friendly_name) || `Spot ${k + 1}`)}</span><b>${!sOk(ss) ? '--' : on ? (b != null ? Math.round(b / 2.55) + '%' : 'AN') : 'AUS'}</b></div>`); });
+      if (d.type === 'pc') {
+        const pst = pcState(st, d); if (pst === 'na') return; const [ax, ay] = pcAnchor(d), u = pst === 'on' ? pcUser(st, d) : '';
+        add(roomName(ax, ay), `<div class="r" data-act="pc:${esc(d.id || '')}" style="--c:${pst === 'on' ? '#3ddc84' : '#979ca5'}"><span class="led"></span><span class="n">${esc(d.name || 'Arbeitsplatz')}</span><b>${pst === 'on' ? esc(u || 'AN') : 'AUS'}</b></div>`); return;
+      }
       if (!d.entity || d.type === 'tracker') return;
       const s = st[d.entity], name = d.name || (s && s.attributes.friendly_name) || d.entity;
       let val = '--', col = '#979ca5';
@@ -1765,6 +2096,7 @@ class HausGrundriss extends HTMLElement {
     if (t.dataset.a === 'v3half') { const M = ['schraeg', 'halb', 'voll'], n = M[(M.indexOf(this._wallMode()) + 1) % 3]; try { localStorage.setItem('haus-grundriss:3d-wand', n); } catch (e) { /* egal */ } this._render(); return; }
     if (t.dataset.a === 'rnames') { this._rn = !this._rnOn(this._labels ?? this._cfg.labels); this._render(); this._share(); return; }
     if (t.dataset.a === 'v3bldm') { this._bldOpen = !this._bldOpen; this._render(); return; }
+    if (t.dataset.a === 'units') { const M = ['glas', 'aus', 'an'], n = M[(M.indexOf(this._unitMode()) + 1) % 3]; try { localStorage.setItem('haus-grundriss:einheiten', n); } catch (er) { /* egal */ } this._sig = ''; this._render(); return; }
     if (t.dataset.a && t.dataset.a.startsWith('bldset:')) { const [, k, v] = t.dataset.a.split(':'); try { localStorage.setItem(k === 'mode' ? 'haus-grundriss:gebaeude' : 'haus-grundriss:gb-' + k, v); } catch (e) { /* egal */ } this._render(); return; }
     if (t.dataset.a === 'v3reset') { if (this._v3) this._v3.reset(); return; }
     if (t.dataset.a === 'v3dims') { const on = !this._v3dimsOn(); try { localStorage.setItem('haus-grundriss:3d-masse', on ? '1' : '0'); } catch (e) { /* egal */ } t.classList.toggle('on', on); if (this._v3) this._v3.dims(on); return; }
@@ -1774,6 +2106,7 @@ class HausGrundriss extends HTMLElement {
     if (a === 'nav') { history.pushState(null, '', id); window.dispatchEvent(new CustomEvent('location-changed', { detail: { replace: false } })); return; }
     if (a === 'info') { const [f, i] = id.split('/'); this._opInfo({ f, i: +i }); return; }
     if (a === 'area') { this._areaInfo({ area: id }); return; }
+    if (a === 'pc') { this._pcInfo({ pc: id }); return; }
     if (a === 'toggle') this._hass.callService('homeassistant', 'toggle', { entity_id: id });
     else this._more(id);
   }
@@ -1886,9 +2219,9 @@ class HausGrundriss extends HTMLElement {
     root.innerHTML = `<style>${CSS}</style><div class="hp" style="height:${this.style.height ? '100%' : '80vh'}"><div class="ed">
       <div class="tb"><div class="grp">${floors.map(f => `<button class="btn ${f === fl ? 'on' : ''}" data-fl="${esc(f.id)}">${esc(f.name)}</button>`).join('')}<button class="btn" data-a="addfl" title="Etage hinzufügen">+</button></div>
       <div class="grp">${tools.map(([k, n]) => `<button class="btn ${this._tool === k ? 'on' : ''}" data-tool="${k}">${n}</button>`).join('')}</div>
-      <div class="grp"><button class="btn" data-a="undo" title="Strg+Z">↶</button><button class="btn" data-a="redo" title="Strg+Y">↷</button><button class="btn" data-a="fit" title="Alles zeigen">⤢</button><button class="btn ${this._vAll ? '' : 'on'}" data-a="vtoggle" title="Ausschnitte im Editor ein-/ausblenden (nur Anzeige)">⬚ ${this._vAll ? 'aus' : 'an'}</button></div>
+      <div class="grp"><button class="btn" data-a="undo" title="Strg+Z">↶</button><button class="btn" data-a="redo" title="Strg+Y">↷</button><button class="btn" data-a="fit" title="Alles zeigen">⤢</button>${P.floors.some(f => f.template) ? `<button class="btn ${TPL_ON ? 'on' : ''}" data-a="tpltoggle" title="Vorlagen (Hintergrundpläne) im Editor ein-/ausblenden – aus spart Rechenleistung">🗺</button>` : ''}<button class="btn ${this._vAll ? '' : 'on'}" data-a="vtoggle" title="Ausschnitte im Editor ein-/ausblenden (nur Anzeige)">⬚ ${this._vAll ? 'aus' : 'an'}</button></div>
       <span class="sp"></span><span id="srcst" style="font-size:12px;letter-spacing:.04em;white-space:nowrap"></span><button class="btn" data-a="yaml">YAML</button><button class="btn ${this._dirty ? 'dirty' : ''}" data-a="save" id="save">💾 Speichern</button><button class="btn" data-a="close">✕ Fertig</button></div>
-      <div class="edm"><div class="cv" id="cv"><svg id="esvg" preserveAspectRatio="xMidYMid meet"><g id="eg"></g><g id="eo"></g></svg><div class="mk" id="emk"></div><div class="hint" id="hint"></div></div><div class="side" id="side"></div></div></div><div id="modal"></div></div>`;
+      <div class="edm"><div class="cv" id="cv"><svg id="esvg" preserveAspectRatio="xMidYMid meet"><g id="eg"></g><g id="et"></g><g id="eo"></g></svg><div class="mk" id="emk"></div><div class="hint" id="hint"></div></div><div class="side" id="side"></div></div></div><div id="modal"></div></div>`;
     this._edStatus();
     const hp = root.querySelector('.hp');
     hp.addEventListener('click', e => this._edClick(e));
@@ -1904,7 +2237,9 @@ class HausGrundriss extends HTMLElement {
   }
   _ppm() { const cv = this.shadowRoot.getElementById('cv'); if (!cv || !this._vb) return 50; return Math.min(cv.clientWidth / this._vb[2], cv.clientHeight / this._vb[3]) || 50; }
   _fit() {
-    const bb = floorBBox(this._plan, this._fl()), cv = this.shadowRoot.getElementById('cv');
+    const fl = this._fl(), cv = this.shadowRoot.getElementById('cv'), empty = !fl.rooms.length && !fl.walls.length;
+    let bb = floorBBox(this._plan, fl);
+    if (fl.template && TPL_ON) { const t = tplBBox(fl.template); bb = empty ? t : [Math.min(bb[0], t[0]), Math.min(bb[1], t[1]), Math.max(bb[2], t[2]), Math.max(bb[3], t[3])]; }
     const w = bb[2] - bb[0] + 1, h = bb[3] - bb[1] + 1, cw = (cv && cv.clientWidth) || 800, ch = (cv && cv.clientHeight) || 500, k = Math.max(w / cw, h / ch);
     this._vb = [(bb[0] + bb[2]) / 2 - cw * k / 2, (bb[1] + bb[3]) / 2 - ch * k / 2, cw * k, ch * k];
   }
@@ -1924,13 +2259,15 @@ class HausGrundriss extends HTMLElement {
     for (let y = y0; y < vy + vh; y += minor) { const m = Math.abs(y - Math.round(y)) < 1e-6; grid += `<line x1="${vx}" y1="${y.toFixed(3)}" x2="${vx + vw}" y2="${y.toFixed(3)}" stroke="${m ? '#262a31' : '#17191d'}" stroke-width="${px(1)}"/>`; }
     grid += `<path d="M${-px(8)} 0H${px(8)}M0 ${-px(8)}V${px(8)}" stroke="#4dc3ff" stroke-opacity=".5" stroke-width="${px(1.5)}"/>`;
     root.getElementById('eg').innerHTML = grid + floorSvg(P, fl, this._hass, this._u, true, null, (() => { const b = bldOf(P, this._cfg); return b ? { b, st: num(b.own, 0) } : null; })());
+    // Vorlage nur neu setzen, wenn sie sich geändert hat (großes Bild, sonst ruckelt jede Mausbewegung)
+    const et = root.getElementById('et'), ts = fl.template && TPL_ON ? tplSvg(fl.template, this._u) : ''; if (et._s !== ts) { et._s = ts; et.innerHTML = ts; }
     root.getElementById('eo').innerHTML = this._overlay(fl, ppm);
     // Geräte als HTML-Marker (Pixelposition über Bildschirm-Matrix)
     const m = svg.getScreenCTM(), cr = cv.getBoundingClientRect(), st = (this._hass && this._hass.states) || {};
     let mk = '';
     if (m) mk = this._markers(fl, { pos: (x, y) => `left:${(m.a * x + m.c * y + m.e - cr.left).toFixed(1)}px;top:${(m.b * x + m.d * y + m.f - cr.top).toFixed(1)}px`, inside: () => true, rot: 0 }, true, st, true);
     const emk = root.getElementById('emk'); emk.innerHTML = mk; emk.style.setProperty('--mz', num((P.style || {}).scale, 1)); emk.style.setProperty('--rz', num((P.style || {}).room_scale, 1));
-    const hints = { sel: 'Ziehen = verschieben · leere Fläche ziehen = Ansicht schieben · Mausrad = Zoom · Doppelklick auf Raumkante = Punkt einfügen', rect: 'Rechteck aufziehen = neuer Raum', poly: 'Punkte klicken · auf ersten Punkt / Doppelklick / Enter = fertig · Esc = abbrechen', area: `${(AREATYPES[this._newArea] || AREATYPES.lawn)[0]}: Punkte klicken · auf ersten Punkt / Doppelklick / Enter = fertig · Esc = abbrechen (Art rechts wählen)`, aline: `${(AREATYPES[this._newArea] || AREATYPES.lawn)[0]} als Linie: Punkte klicken · Doppelklick / Enter = fertig · Esc = abbrechen (Art rechts wählen)`, wall: 'Klick = Start, weitere Klicks = Wandzug · Doppelklick / Esc = fertig', door: 'Klick an eine Wand = Tür setzen (öffnet zur Klickseite)', passage: 'Klick an eine Wand = Durchgang (Türrahmen ohne Tür) setzen', window: 'Klick an eine Wand = Fenster setzen', dev: `Klick = ${TYPES[this._newDev]} setzen (Typ rechts wählen)`, furn: `Klick = ${(FURN[this._newSym] || ['Bild'])[0]} setzen (rechts wählen)`, view: 'Rechteck aufziehen = neuer Ausschnitt für ein Raum-Tablet' };
+    const hints = { tplcal: 'Maßstab: zwei Punkte der Vorlage antippen, deren echten Abstand du kennst', tplmove: 'Verschieben: erst Punkt in der Vorlage, dann Zielstelle im Plan antippen', unitasg: 'Räume antippen = der gewählten Wohneinheit zuordnen (nochmal = entfernen) · Knopf 🖌 erneut = fertig', sel: 'Ziehen = verschieben · leere Fläche ziehen = Ansicht schieben · Mausrad = Zoom · Doppelklick auf Raumkante = Punkt einfügen', rect: 'Rechteck aufziehen = neuer Raum', poly: 'Punkte klicken · auf ersten Punkt / Doppelklick / Enter = fertig · Esc = abbrechen', area: `${(AREATYPES[this._newArea] || AREATYPES.lawn)[0]}: Punkte klicken · auf ersten Punkt / Doppelklick / Enter = fertig · Esc = abbrechen (Art rechts wählen)`, aline: `${(AREATYPES[this._newArea] || AREATYPES.lawn)[0]} als Linie: Punkte klicken · Doppelklick / Enter = fertig · Esc = abbrechen (Art rechts wählen)`, wall: 'Klick = Start, weitere Klicks = Wandzug · Doppelklick / Esc = fertig', door: 'Klick an eine Wand = Tür setzen (öffnet zur Klickseite)', passage: 'Klick an eine Wand = Durchgang (Türrahmen ohne Tür) setzen', window: 'Klick an eine Wand = Fenster setzen', dev: `Klick = ${TYPES[this._newDev]} setzen (Typ rechts wählen)`, furn: `Klick = ${(FURN[this._newSym] || ['Bild'])[0]} setzen (rechts wählen)`, view: 'Rechteck aufziehen = neuer Ausschnitt für ein Raum-Tablet' };
     root.getElementById('hint').textContent = (hints[this._tool] || '') + (this._cur ? `   ·   ${this._cur[0].toFixed(2)} / ${this._cur[1].toFixed(2)} m` : '');
     const sv = root.getElementById('save'); if (sv) sv.classList.toggle('dirty', !!this._dirty);
   }
@@ -2104,6 +2441,8 @@ class HausGrundriss extends HTMLElement {
       } else this._drag = { ty: 'pan', c0: [e.clientX, e.clientY], vb: [...this._vb] };
       this._editRender(); return;
     }
+    if (t === 'tplcal' || t === 'tplmove') { this._tplPick(t, w); return; }
+    if (t === 'unitasg') { const r = fl.rooms.find(q => q.points.length >= 3 && pip(w, q.points)); if (r) { const R0 = r.part_of ? fl.rooms.find(x => x.id === r.part_of) || r : r; if (R0.unit === this._unitSel) delete R0.unit; else R0.unit = this._unitSel; this._commit(); this._editRender(); this._side(); } return; }
     const s = this._snap(w, false, e);
     if (t === 'rect' || t === 'view') { this._draft = { t, a: s, b: null }; return; }
     if (t === 'poly' || t === 'area' || t === 'aline') {
@@ -2122,7 +2461,7 @@ class HausGrundriss extends HTMLElement {
       this._placeOpening(op, w); fl.openings.push(op); this._commit(); this._sel = { t: 'op', i: fl.openings.length - 1 }; this._tool = 'sel';
       this._editBuild(); return;
     }
-    if (t === 'dev') { fl.devices.push(Object.assign({ type: this._newDev, entity: '', x: s[0], y: s[1] }, this._newDev === 'tablet' ? { typeManual: true, dashboard: '' } : {})); this._commit(); this._sel = { t: 'dev', i: fl.devices.length - 1 }; this._tool = 'sel'; this._editBuild(); return; }
+    if (t === 'dev') { fl.devices.push(Object.assign({ type: this._newDev, entity: '', x: s[0], y: s[1] }, this._newDev === 'tablet' ? { typeManual: true, dashboard: '' } : this._newDev === 'pc' ? { id: rid('pc_'), typeManual: true, name: 'Arbeitsplatz', rotate: 0, parts: pcDefaultParts(), status: [], actions: [] } : {})); this._commit(); this._sel = { t: 'dev', i: fl.devices.length - 1 }; this._tool = 'sel'; this._editBuild(); return; }
     if (t === 'furn') {
       const f = FURN[this._newSym]; const m = this._newSym === 'modell' ? { model: '', x: s[0], y: s[1], w: 1, h: 1, rotate: 0 } : this._newSym === 'bild' ? { src: '', x: s[0], y: s[1], w: 1, h: 1, rotate: 0 } : { symbol: this._newSym, x: s[0], y: s[1], w: f[1], h: f[2], rotate: 0 };
       fl.furniture.push(m); this._commit(); this._sel = { t: 'furn', i: fl.furniture.length - 1 }; this._tool = 'sel'; this._editBuild(); return;
@@ -2342,6 +2681,34 @@ class HausGrundriss extends HTMLElement {
     if (a === 'del') return this._del();
     if (a === 'dup') return this._dup();
     if (a === 'rot90') return this._rot(90);
+    if (a === 'tpltoggle') { TPL_ON = !TPL_ON; try { localStorage.setItem('haus-grundriss:vorlage', TPL_ON ? '1' : '0'); } catch (er) { /* egal */ } this._editBuild(); return; }
+    if (a === 'tpldel') { const f0 = this._fl(); if (f0.template && confirm('Vorlage dieser Etage entfernen?')) { delete f0.template; if (this._tplDocs) delete this._tplDocs[f0.id]; this._commit(); this._editBuild(); } return; }
+    if (a === 'padd' || a === 'uadd') { const k = a === 'padd' ? 'parties' : 'units', C = ['#4dc3ff', '#ffb347', '#3ddc84', '#ff6b6b', '#a36bff', '#ffd166', '#5ad1c6', '#ff8ad8'], L0 = (this._plan[k] = this._plan[k] || []);
+      L0.push(Object.assign({ id: rid(k === 'parties' ? 'partei_' : 'einheit_'), name: (k === 'parties' ? 'Mieter ' + String.fromCharCode(65 + L0.length) : 'Wohnung ' + (L0.length + 1)), color: C[L0.length % C.length] }, k === 'units' && (this._plan.parties || []).length === 1 ? { party: this._plan.parties[0].id } : {})); this._commit(); this._side(); return; }
+    if (a && /^(pdel|udel):/.test(a)) { const [k, i] = a.split(':'), L0 = this._plan[k === 'pdel' ? 'parties' : 'units'] || [], x = L0[+i]; if (!x || !confirm(`„${x.name || x.id}“ löschen?`)) return; L0.splice(+i, 1);
+      if (k === 'udel') this._plan.floors.forEach(f => f.rooms.forEach(r => { if (r.unit === x.id) delete r.unit; })); else (this._plan.units || []).forEach(u => { if (u.party === x.id) delete u.party; });
+      if (this._plan.own === (k === 'udel' ? 'unit:' : 'party:') + x.id) delete this._plan.own; this._commit(); this._editRender(); this._side(); return; }
+    if (a && a.startsWith('uasg:')) { const id = a.slice(5); if (this._tool === 'unitasg' && this._unitSel === id) { this._tool = 'sel'; } else { this._tool = 'unitasg'; this._unitSel = id; this._sel = null; } this._editBuild(); return; }
+    if (a === 'export') { const sc = this._ex.scope, U = (this._plan.units || []).find(u => 'einheit:' + u.id === sc); this._export(sc, sc === 'haus' ? 'haus' : sc === 'etage' ? this._fl().name : U ? U.name : sc); return; }
+    if (a === 'exportroom') { const r = this._obj(); if (r) { this._ex = this._ex || { scope: 'haus', det: { openings: 1, furniture: 1, devices: 1, pc: 1, areas: 1, walls: 1, views: 1, units: 1, building: 1, style: 1, entities: 1 } }; this._export('raum:' + r.id, r.name || r.id); } return; }
+    if (a === 'impgo') { this._impGo(); return; }
+    if (a === 'impx') { this._imp = null; this._side(); return; }
+    if (a && /^pc(auto|add:|del:|dup:|def|aadd|adel:|pfit:|open:)/.test(a)) {
+      const o = this._obj(); if (!o || o.type !== 'pc') return;
+      if (a.startsWith('pcopen:')) { const i = +a.slice(7); this._pcOpen = this._pcOpen === i ? -1 : i; this._side(); return; }
+      if (a.startsWith('pcpfit:')) { this._pcFit(o, +a.slice(7)); return; }
+      if (a === 'pcauto') { const r = pcAuto(this._hass, o, o.prefix); Object.assign(o, r.out); this._pcMsg = r.n ? `${r.n} Zuordnung(en) übernommen – bitte prüfen.` : 'Nichts Neues gefunden – Präfix prüfen (z. B. office_pc) oder Felder sind schon belegt.'; }
+      else if (a.startsWith('pcadd:')) {
+        const k = a.slice(6), D = { monitor: { inch: 27, ratio: '16:9', dy: -.22 }, laptop: { dy: -.02 }, case: { dx: .62, dy: -.08, z: 0 }, keyboard: { dy: .1 }, mouse: { dx: .3, dy: .12 }, speaker: { dx: .46, dy: -.2 }, sub: { dx: -.55, dy: -.1, z: 0 }, soundbar: { dy: -.34 } }[k] || {};
+        o.parts = (o.parts || []).concat(Object.assign({ kind: k, style: Object.keys(PC_STYLE[k] || {})[0], dx: 0, dy: 0, z: .75, rot: 0 }, D)); this._pcOpen = o.parts.length - 1;
+      }
+      else if (a.startsWith('pcdel:')) { o.parts.splice(+a.slice(6), 1); this._pcOpen = -1; }
+      else if (a.startsWith('pcdup:')) { const i = +a.slice(6), c = JSON.parse(JSON.stringify(o.parts[i])); c.dx = r2(num(c.dx) + pcDim(c)[0] + .04); o.parts.splice(i + 1, 0, c); this._pcOpen = i + 1; }
+      else if (a === 'pcdef') { o.parts = pcDefaultParts(); this._pcOpen = -1; }
+      else if (a === 'pcaadd') o.actions = (o.actions || []).concat({ icon: 'custom', entity: '', when: 'an' });
+      else if (a.startsWith('pcadel:')) o.actions.splice(+a.slice(7), 1);
+      this._commit(); this._editRender(); this._side(); return;
+    }
     if (a && a.startsWith('areaadd:')) {
       const id = a.slice(8), fl = this._fl(), r = this._obj(); if (!r || !r.points) return;
       const c = centroid(r.points), n = fl.devices.filter(d => Math.hypot(num(d.x) - c[0], num(d.y) - c[1]) < .3).length;
@@ -2451,6 +2818,30 @@ class HausGrundriss extends HTMLElement {
     if (t.dataset.e === 'style') return this._setEdgeProp('edge_style', t.value || null);
     if (t.dataset.e === 'color') return this._setEdgeProp('edge_color', t.value);
     if (t.dataset.e === 't') { const v = String(t.value).trim(); return this._setEdgeT(v === '' ? null : Math.max(0, num(v)) / 100); }
+    if (t.dataset.pcf || t.dataset.pcs != null || t.dataset.pca || t.dataset.pcp) return this._pcEdChange(t);
+    if (t.dataset.tpfile != null) { const f = t.files && t.files[0]; if (f) this._tplLoad(f); return; }
+    if (t.dataset.impfile != null) { const f = t.files && t.files[0]; if (f) this._impLoad(f); return; }
+    if (t.dataset.tp) {
+      const T = this._fl().template; if (!T) return; const k = t.dataset.tp, v = t.type === 'checkbox' ? t.checked : String(t.value).replace(',', '.');
+      if (k === 'invert' || k === 'show_view') { if (v) T[k] = true; else delete T[k]; }
+      else if (k === 'opacity') T.opacity = clamp(num(v, 55), 5, 100) / 100;
+      else if (k === 'page') { const n = Math.round(num(v, 1)); const doc = this._tplPdf(this._fl()); if (doc && n >= 1 && n <= doc.numPages) { this._tplBusy = 'Seite ' + n + ' wird geladen …'; this._side(); this._tplPdfPage(doc, n).then(r => this._tplStore(r.blob, 'vorlage-s' + n + '.png').then(src => { Object.assign(T, { src, ar: +r.ar.toFixed(5), page: n, pw_mm: r.pw_mm }); if (T.scale) T.w = +(r.pw_mm * T.scale / 1000).toFixed(4); this._tplBusy = null; this._commit(); this._editBuild(); })).catch(e => { this._tplBusy = 'Fehler: ' + e.message; this._side(); }); } return; }
+      else if (k === 'scale') { const m = Math.round(num(v, 0)); if (m > 0) { T.scale = m; if (T.pw_mm) { const W = num(T.w), H = W * num(T.ar, .7), cx = num(T.x) + W / 2, cy = num(T.y) + H / 2; T.w = +(T.pw_mm * m / 1000).toFixed(4); T.x = +(cx - T.w / 2).toFixed(4); T.y = +(cy - T.w * num(T.ar, .7) / 2).toFixed(4); } } else delete T.scale; this._fit(); }
+      else T[k] = num(v, T[k]);
+      this._commit(); this._editRender(); this._side(); return;
+    }
+    if (t.dataset.un) {
+      const P0 = this._plan, k = t.dataset.un, v = String(t.value);
+      if (k === 'own') { if (v) P0.own = v; else delete P0.own; }
+      else { const [L, i, f] = k.split(':'), o = (P0[L === 'p' ? 'parties' : 'units'] || [])[+i]; if (!o) return; if (v === '' && f === 'party') delete o.party; else o[f] = v; }
+      this._commit(); this._editRender(); this._side(); return;
+    }
+    if (t.dataset.ex) {
+      const k = t.dataset.ex, ex = this._ex;
+      if (k === 'scope') ex.scope = t.value; else if (k.startsWith('det:')) ex.det[k.slice(4)] = t.checked;
+      else if (this._imp && k === 'impmode') this._imp.mode = t.value; else if (this._imp && (k === 'impdx' || k === 'impdy')) this._imp[k.slice(3)] = num(String(t.value).replace(',', '.'));
+      this._side(); return;
+    }
     if (t.dataset.f) {
       const o = this._obj(); if (!o) return;
       const k = t.dataset.f; let v = t.type === 'checkbox' ? t.checked : t.value;
@@ -2463,6 +2854,7 @@ class HausGrundriss extends HTMLElement {
       if (k === 'entity' && this._sel.t === 'dev' && !o.typeManual && o.type !== 'tablet') o.type = autoType(v);
       if (k === 'lamp' && v === 'rope' && !ropeLines(o).length) { ropePreset(o, 'I'); this._ropeSpots(o, 3, true); }
       if (k === 'type' && this._sel.t === 'dev') o.typeManual = true;
+      if (k === 'type' && v === 'pc') { if (!o.id) o.id = rid('pc_'); if (!o.parts) o.parts = pcDefaultParts(); if (o.rotate == null) o.rotate = 0; }
       if (k === 'type' && this._sel.t === 'area' && o.line && t.dataset.oldw != null && num(o.width) === num(t.dataset.oldw)) o.width = AREATYPES[v][1];
       if (k === 'line' && this._sel.t === 'area') { if (v) { if (o.width == null) o.width = AREATYPES[o.type] ? AREATYPES[o.type][1] : 1; } else if (o.points.length < 3) { const [p, q] = o.points, L0 = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, w = areaW(o); o.points = [[r2(p[0] - (q[1] - p[1]) / L0 * w / 2), r2(p[1] + (q[0] - p[0]) / L0 * w / 2)], [r2(q[0] - (q[1] - p[1]) / L0 * w / 2), r2(q[1] + (q[0] - p[0]) / L0 * w / 2)], [r2(q[0] + (q[1] - p[1]) / L0 * w / 2), r2(q[1] - (q[0] - p[0]) / L0 * w / 2)], [r2(p[0] + (q[1] - p[1]) / L0 * w / 2), r2(p[1] - (q[0] - p[0]) / L0 * w / 2)]]; } if (this._sel.j != null) delete this._sel.j; }
       this._commit(); this._editRender(); this._side(); return;
@@ -2484,6 +2876,241 @@ class HausGrundriss extends HTMLElement {
       this._mfMsg = `Übernommen: ${Math.round(r.w * 100)} × ${Math.round(r.d * 100)} × ${Math.round(r.h * 100)} cm`;
       this._commit(); this._editRender(); this._side();
     }).catch(e => { this._mfMsg = 'Modell nicht ladbar: ' + ((e && e.message) || e); this._side(); });
+  }
+  // Editor: Arbeitsplatz einrichten
+  _pcEd(o, inp) {
+    const st = (this._hass && this._hass.states) || {}, stt = pcState(st, o), P = o.parts || [], A = o.actions || [];
+    const L = { sen: ['sensor'], stat: ['sensor', 'binary_sensor', 'device_tracker', 'switch', 'media_player', 'input_boolean', 'person'], pow: ['sensor'], act: ['button', 'script', 'switch', 'input_button', 'scene', 'automation', 'input_boolean'] };
+    const dls = Object.entries(L).map(([k, dom]) => `<datalist id="dlpc-${k}">${this._entList(dom)}</datalist>`).join('');
+    const E = (attr, lab, v, lk) => { const bad = v && !st[resolveEnt(st, v)]; return `<label>${lab}<input ${attr} list="dlpc-${lk}" value="${esc(v ?? '')}" placeholder="${L[lk][0]}.…" ${bad ? 'style="border-color:#ff5a5a"' : ''}>${bad ? '<span style="color:#ff5a5a">⚠ nicht gefunden</span>' : ''}</label>`; };
+    const F = (attr, lab, v, typ = 'text', ex = '') => `<label>${lab}<input ${attr} type="${typ}" value="${esc(v ?? '')}" ${typ === 'number' ? 'step="0.01"' : ''} ${ex}></label>`;
+    const S = (attr, lab, v, opts) => `<label>${lab}<select ${attr}>${Object.entries(opts).map(([a, b]) => `<option value="${esc(a)}" ${String(a) === String(v ?? '') ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></label>`;
+    const src = pcSrc(o).concat('');
+    const zst = stt === 'na' ? '<span style="color:#8c919a">nicht eingerichtet – grau, nicht antippbar</span>' : stt === 'on' ? '<span style="color:#3ddc84">● eingeschaltet</span>' : '<span style="color:#ff6b6b">● ausgeschaltet</span>';
+    const parts = P.map((q, i) => {
+      const [w, dd, hh] = pcDim(q), op = this._pcOpen === i, nm = (PC_KIND[q.kind] || q.kind) + (q.kind === 'monitor' ? ` ${num(q.inch, 27)}″` : ` · ${((PC_STYLE[q.kind] || {})[q.style] || [''])[0]}`) + (q.model ? ' · 3D-Modell' : '');
+      const head = `<div class="li pcpl${op ? ' on' : ''}" data-a="pcopen:${i}">${esc(nm)}<small>x ${num(q.dx).toFixed(2)} · y ${num(q.dy).toFixed(2)} · h ${num(q.z).toFixed(2)}</small></div>`;
+      if (!op) return head;
+      return head + `<div class="pcpe">
+        <div class="row">${S(`data-pcp="${i}:kind"`, 'Teil', q.kind, PC_KIND)}${S(`data-pcp="${i}:style"`, 'Ausführung', q.style, Object.fromEntries(Object.entries(PC_STYLE[q.kind] || {}).map(([k, v]) => [k, v[0]])))}</div>
+        ${q.kind === 'monitor' ? `<div class="row">${F(`data-pcp="${i}:inch"`, 'Diagonale (Zoll)', q.inch ?? 27, 'number', 'step="0.5"')}${S(`data-pcp="${i}:ratio"`, 'Format', q.ratio || '16:9', Object.fromEntries(Object.keys(MON_AR).map(k => [k, k])))}</div><label class="chk"><input type="checkbox" data-pcp="${i}:wall" ${q.wall ? 'checked' : ''}> ohne Standfuß (Wand-/Monitorarm)</label>` : ''}
+        <div class="row">${F(`data-pcp="${i}:dx"`, 'x: rechts + / links − (m)', q.dx ?? 0, 'number')}${F(`data-pcp="${i}:dy"`, 'y: vorne + / hinten − (m)', q.dy ?? 0, 'number')}</div>
+        <div class="row">${F(`data-pcp="${i}:z"`, 'Höhe Unterkante (m)', q.z ?? 0, 'number')}${F(`data-pcp="${i}:rot"`, 'Drehung °', q.rot ?? 0, 'number', 'step="1"')}</div>
+        <div class="row">${F(`data-pcp="${i}:w"`, 'Breite (m)', q.w ?? '', 'number', `placeholder="${w.toFixed(2)}"`)}${F(`data-pcp="${i}:d"`, 'Tiefe (m)', q.d ?? '', 'number', `placeholder="${dd.toFixed(2)}"`)}${F(`data-pcp="${i}:h"`, 'Höhe (m)', q.h ?? '', 'number', `placeholder="${hh.toFixed(2)}"`)}</div>
+        ${F(`data-pcp="${i}:color"`, 'Farbe', q.color || PC_COL[q.kind] || '#25282d', 'color')}
+        ${F(`data-pcp="${i}:model"`, 'Eigenes 3D-Modell (.dae aus SketchUp / .glb, optional)', q.model || '', 'text', 'placeholder="/local/grundriss/moebel/monitor.dae"')}
+        <div class="btns">${q.model ? `<button class="btn" data-a="pcpfit:${i}">📐 Maße + Draufsicht aus Modell</button>` : ''}<button class="btn" data-a="pcdup:${i}">⧉ Doppeln</button><button class="btn" data-a="pcdel:${i}">✕ Entfernen</button></div></div>`;
+    }).join('');
+    const acts = A.map((a, i) => `<div class="pcae"><div class="row">${S(`data-pca="${i}:icon"`, 'Art', a.icon || 'custom', Object.fromEntries(Object.entries(PC_ACT).map(([k, v]) => [k, v[0]])))}${F(`data-pca="${i}:name"`, 'Beschriftung', a.name || '', 'text', `placeholder="${(PC_ACT[a.icon] || PC_ACT.custom)[0]}"`)}</div>
+        ${E(`data-pca="${i}:entity"`, 'Entität (Button, Skript, Schalter …)', a.entity, 'act')}
+        <div class="row">${S(`data-pca="${i}:when"`, 'Anzeigen', a.when || 'an', { an: 'wenn eingeschaltet', aus: 'wenn ausgeschaltet', immer: 'immer' })}<label class="chk"><input type="checkbox" data-pca="${i}:confirm" ${a.confirm ?? ['power', 'restart', 'sleep'].includes(a.icon) ? 'checked' : ''}> mit Rückfrage</label></div>
+        <div class="btns"><button class="btn" data-a="pcadel:${i}">✕ Aktion entfernen</button></div></div>`).join('');
+    return `${dls}<h4>Arbeitsplatz</h4><p>Zustand jetzt: ${zst}</p>${inp('rotate', 'Drehung des Arbeitsplatzes °', o.rotate ?? 0, 'number')}
+      <div class="btns"><button class="btn" data-a="rot90">⟳ 90°</button><button class="btn" data-a="rot15">⟳ 15°</button></div>
+      <h4>Automatisch zuordnen</h4>${F('data-pcf="prefix"', 'Rechner in HA (Name-Präfix, z. B. office_pc)', o.prefix || '', 'text', 'placeholder="office_pc"')}
+      <div class="btns"><button class="btn" data-a="pcauto">🔎 Automatisch suchen</button></div>${this._pcMsg ? `<p>${esc(this._pcMsg)}</p>` : ''}
+      <h4>Eingeschaltet erkennen</h4><p>Eine Quelle „an“ genügt. Sensor (z. B. HASS.Agent): verfügbar = an · Tracker: zu Hause = an · Schalter/Melder: an = an.</p>
+      ${src.map((v, i) => E(`data-pcs="${i}"`, `Quelle ${i + 1}${v ? '' : ' (neu)'}`, v, 'stat')).join('')}
+      <div class="row">${E('data-pcf="power_entity"', 'oder Leistung (W) der Steckdose', o.power_entity, 'pow')}${F('data-pcf="power_min"', 'an ab … W', o.power_min ?? '', 'number', 'placeholder="30" step="1"')}</div>
+      <p>Ohne Quelle bleibt der Rechner grau und lässt sich nicht antippen.</p>
+      <h4>Benutzer und Auslastung</h4>${E('data-pcf="user"', 'Angemeldeter Benutzer', o.user, 'sen')}
+      <div class="row">${E('data-pcf="cpu"', 'Prozessor %', o.cpu, 'sen')}${E('data-pcf="ram"', 'Arbeitsspeicher %', o.ram, 'sen')}</div>
+      <div class="row">${E('data-pcf="gpu"', 'Grafik %', o.gpu, 'sen')}${E('data-pcf="temp"', 'Temperatur °C', o.temp, 'sen')}</div>
+      ${S('data-pcf="load_show"', 'Auslastung am Rechner anzeigen', o.load_show || 'aus', { aus: 'nein (nur im Popup)', plan: 'im Grundriss', zoom: 'nur in der Zoom-Karte', immer: 'im Grundriss und in der Zoom-Karte' })}
+      <h4>Aktionen im Popup</h4>${acts || '<p>Noch keine Aktionen – „Automatisch zuordnen“ findet z. B. Herunterfahren, Neustarten, Sperren.</p>'}
+      <div class="btns"><button class="btn" data-a="pcaadd">+ Aktion</button></div>
+      <h4>Geräte am Arbeitsplatz</h4><p>Antippen = bearbeiten. x/y vom Sitzplatz aus gesehen, Höhe = Unterkante über dem Boden (Schreibtisch meist 0,75 m).</p>${parts || '<p>Keine Geräte.</p>'}
+      <div class="btns pcadd">${Object.entries(PC_KIND).map(([k, n]) => `<button class="btn sm" data-a="pcadd:${k}">+ ${n}</button>`).join('')}<button class="btn sm" data-a="pcdef">Standard-Arbeitsplatz</button></div>`;
+  }
+  _pcEdChange(t) {
+    const o = this._obj(); if (!o || o.type !== 'pc') return;
+    const st = (this._hass && this._hass.states) || {}, v = t.type === 'checkbox' ? t.checked : String(t.value).trim();
+    const NUM = ['power_min', 'dx', 'dy', 'z', 'rot', 'inch', 'w', 'd', 'h'], val = k => v === '' || v === false ? undefined : NUM.includes(k) ? num(String(v).replace(',', '.')) : v;
+    if (t.dataset.pcf) { const k = t.dataset.pcf, x = val(k); if (x === undefined) delete o[k]; else o[k] = ['user', 'cpu', 'ram', 'gpu', 'temp', 'power_entity'].includes(k) ? resolveEnt(st, x) : x; }
+    else if (t.dataset.pcs != null) { const S = (o.status || []).slice(); S[+t.dataset.pcs] = v ? resolveEnt(st, v) : ''; o.status = S.filter(Boolean); }
+    else if (t.dataset.pca) { const [i, k] = t.dataset.pca.split(':'), a = (o.actions || [])[+i]; if (!a) return; if (k === 'confirm') a.confirm = !!v; else if (v === '') delete a[k]; else a[k] = k === 'entity' ? resolveEnt(st, v) : v; }
+    else if (t.dataset.pcp) {
+      const [i, k] = t.dataset.pcp.split(':'), q = (o.parts || [])[+i]; if (!q) return; const x = val(k);
+      if (k === 'wall') { if (v) q.wall = true; else delete q.wall; } else if (x === undefined) delete q[k]; else q[k] = x;
+      if (k === 'kind') { q.style = Object.keys(PC_STYLE[q.kind] || {})[0]; ['w', 'd', 'h', 'model', 'top', 'color'].forEach(z => delete q[z]); if (q.kind === 'monitor') { q.inch = q.inch || 27; q.ratio = q.ratio || '16:9'; } else { delete q.inch; delete q.ratio; delete q.wall; } }
+      if (k === 'style' || k === 'inch' || k === 'ratio') { delete q.w; delete q.d; delete q.h; }
+      if (k === 'model' && !x) delete q.top;
+      if (k === 'model' && x) this._pcFit(o, +i);
+    }
+    this._commit(); this._editRender(); this._side();
+  }
+  _pcFit(o, i) {
+    const q = o.parts[i]; if (!q || !q.model) return; const url = q.model;
+    load3D().then(m => m.modelInfo(url)).then(r => { if (q.model !== url) return; q.w = r2(r.w); q.d = r2(r.d); q.h = r2(r.h); if (r.top) q.top = r.top; this._commit(); this._editRender(); this._side(); })
+      .catch(e => { this._pcMsg = 'Modell nicht ladbar: ' + ((e && e.message) || e); this._side(); });
+  }
+  // ---------------------------------------------------------- Vorlage
+  // geöffnetes PDF dieser Etage (für den Seitenwechsel); gilt nur, solange die Vorlage noch aus dieser Datei stammt
+  _tplPdf(fl) { const d = (this._tplDocs || {})[fl.id]; return d && fl.template && d.name === fl.template.name ? d.doc : null; }
+  _tplPanel(fl) {
+    const t = fl.template, busy = this._tplBusy, pdf = this._tplPdf(fl);
+    return `<h4>Vorlage (Hintergrundplan zum Nachzeichnen)</h4>
+      ${t ? `<p><b>${esc(t.name || 'Vorlage')}</b> · ${esc(t.kind || '')}${t.page ? ' · Seite ' + t.page : ''} · ${num(t.w).toFixed(2)} × ${(num(t.w) * num(t.ar, .7)).toFixed(2)} m</p>` : '<p>PDF, DXF oder Bild laden und darüber Räume und Wände zeichnen. DWG bitte vorher als DXF oder PDF speichern (z. B. kostenloser ODA File Converter, LibreCAD, DraftSight).</p>'}
+      <label>${t ? 'Andere Datei laden' : 'Datei laden'} (PDF, DXF, PNG, JPG, SVG)<input type="file" accept=".pdf,.dxf,.dwg,image/*" data-tpfile></label>
+      ${busy ? `<p style="color:#4dc3ff">${esc(busy)}</p>` : ''}
+      ${t && t.kind === 'pdf' ? `<div class="row"><label>Seite${pdf ? ` (1–${pdf.numPages})` : ''}<input data-tp="page" type="number" step="1" min="1" value="${t.page || 1}" ${pdf ? '' : 'disabled title="PDF erneut laden, um die Seite zu wechseln"'}></label><label>Maßstab 1:<input data-tp="scale" type="number" step="1" min="1" value="${t.scale || ''}" placeholder="z. B. 100"></label></div>` : ''}
+      ${t ? `<div class="row"><label>x (m)<input data-tp="x" type="number" step="0.01" value="${num(t.x).toFixed(2)}"></label><label>y (m)<input data-tp="y" type="number" step="0.01" value="${num(t.y).toFixed(2)}"></label></div>
+      <div class="row"><label>Breite (m)<input data-tp="w" type="number" step="0.01" value="${num(t.w).toFixed(3)}"></label><label>Drehung °<input data-tp="rot" type="number" step="0.1" value="${num(t.rot)}"></label></div>
+      <label>Deckkraft %<input data-tp="opacity" type="number" min="5" max="100" step="5" value="${Math.round(num(t.opacity, .55) * 100)}"></label>
+      <label class="chk"><input type="checkbox" data-tp="invert" ${t.invert ? 'checked' : ''}> Linien dunkel statt hell</label>
+      <label class="chk"><input type="checkbox" data-tp="show_view" ${t.show_view ? 'checked' : ''}> auch außerhalb des Editors anzeigen (kostet Leistung)</label>
+      <div class="btns"><button class="btn ${this._tool === 'tplcal' ? 'on' : ''}" data-tool="tplcal">📏 Maßstab: 2 Punkte</button><button class="btn ${this._tool === 'tplmove' ? 'on' : ''}" data-tool="tplmove">✥ Verschieben: Punkt → Ziel</button><button class="btn" data-a="tpltoggle">${TPL_ON ? '🙈 im Editor ausblenden' : '🗺 im Editor einblenden'}</button><button class="btn warn" data-a="tpldel">🗑 Vorlage entfernen</button></div>
+      <p>Maßstab: zwei Punkte der Vorlage antippen, deren echten Abstand du kennst (z. B. eine Wandlänge), dann die Länge in Metern eingeben. Verschieben: erst einen Punkt in der Vorlage, dann die Stelle im Plan antippen, wo er hingehört.</p>` : ''}`;
+  }
+  async _tplLoad(file) {
+    const fl = this._fl(), nm = file.name || 'vorlage', ext = (nm.split('.').pop() || '').toLowerCase();
+    if (ext === 'dwg') { alert('DWG kann der Browser nicht lesen. Bitte im CAD-Programm oder mit dem kostenlosen „ODA File Converter“ als DXF (ASCII) oder PDF speichern und diese Datei laden.'); return; }
+    this._tplBusy = 'Vorlage wird vorbereitet …'; this._side();
+    try {
+      let blob, ar, w = null, kind = ext === 'pdf' ? 'pdf' : ext === 'dxf' ? 'dxf' : 'bild', extra = {};
+      if (kind === 'pdf') {
+        const buf = await file.arrayBuffer(), pdfjs = await import(BASE + 'vendor/pdf.min.js');
+        pdfjs.GlobalWorkerOptions.workerSrc = BASE + 'vendor/pdf.worker.min.js';
+        const doc = await pdfjs.getDocument({ data: buf }).promise;
+        const r = await this._tplPdfPage(doc, 1); (this._tplDocs = this._tplDocs || {})[fl.id] = { name: nm, doc }; blob = r.blob; ar = r.ar; extra = { page: 1, pw_mm: r.pw_mm, invert: false };
+      } else if (kind === 'dxf') {
+        const { segs, unit } = dxfParse(await file.text()); if (!segs.length) throw new Error('keine Linien in der DXF gefunden (nur ASCII-DXF)');
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; segs.forEach(sg => sg.forEach(([x, y]) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }));
+        const W = x1 - x0 || 1, H = y1 - y0 || 1, K = 4096 / Math.max(W, H), cw = Math.max(16, Math.round(W * K)), ch = Math.max(16, Math.round(H * K));
+        const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch; const g = cv.getContext('2d'); g.strokeStyle = '#e6e9ee'; g.lineWidth = Math.max(2, Math.max(cw, ch) / 650); g.lineCap = 'round'; g.beginPath();
+        segs.forEach(([a, b]) => { g.moveTo((a[0] - x0) * K, (y1 - a[1]) * K); g.lineTo((b[0] - x0) * K, (y1 - b[1]) * K); }); g.stroke();
+        blob = await new Promise(res => cv.toBlob(res, 'image/png')); ar = ch / cw; if (unit) w = W * unit; extra = { invert: false, dxf_unit: unit || null };
+      } else {
+        const im = await new Promise((res, rej) => { const x = new Image(); x.onload = () => res(x); x.onerror = () => rej(new Error('Bild nicht lesbar')); x.src = URL.createObjectURL(file); });
+        const W0 = im.naturalWidth || 1000, H0 = im.naturalHeight || 700, K = Math.min(1, 4096 / Math.max(W0, H0)), cv = document.createElement('canvas'); cv.width = Math.round(W0 * K); cv.height = Math.round(H0 * K);
+        const g2 = cv.getContext('2d'); g2.fillStyle = '#fff'; g2.fillRect(0, 0, cv.width, cv.height); g2.drawImage(im, 0, 0, cv.width, cv.height); tplThicken(tplLines(cv), K < .6 ? 2 : 1);
+        blob = await new Promise(res => cv.toBlob(res, 'image/png')); ar = cv.height / cv.width; extra = { invert: false };
+      }
+      this._tplBusy = 'wird in Home Assistant abgelegt …'; this._side();
+      const src = await this._tplStore(blob, nm.replace(/\.[^.]+$/, '') + '.png');
+      const old = fl.template || {}, bb = floorBBox(this._plan, fl);
+      if (!w) w = extra.pw_mm && old.scale ? extra.pw_mm * old.scale / 1000 : (old.w || Math.max(8, bb[2] - bb[0]));
+      fl.template = Object.assign({ x: old.x ?? bb[0], y: old.y ?? bb[1], rot: old.rot || 0, opacity: old.opacity ?? .55, scale: old.scale }, extra, { src, ar: +ar.toFixed(5), w: +w.toFixed(4), name: nm, kind });
+      if (!fl.template.scale) delete fl.template.scale;
+      TPL_ON = true; this._tplBusy = null; this._vb = null; this._commit(); this._editBuild();
+    } catch (e) { this._tplBusy = 'Fehler: ' + ((e && e.message) || e); this._side(); }
+  }
+  async _tplPdfPage(doc, n) {
+    const pg = await doc.getPage(n), v1 = pg.getViewport({ scale: 1 }), sc = Math.min(6, 4096 / Math.max(v1.width, v1.height)), vp = pg.getViewport({ scale: sc });
+    const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+    await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp, background: 'rgba(255,255,255,1)' }).promise;
+    tplThicken(tplLines(cv), 2);
+    const blob = await new Promise(res => cv.toBlob(res, 'image/png'));
+    return { blob, ar: cv.height / cv.width, pw_mm: v1.width * 25.4 / 72 };
+  }
+  // Ablage: Bild-Speicher von Home Assistant (/api/image/upload), sonst (kleine Dateien) direkt im Plan
+  async _tplStore(blob, name) {
+    const H = this._hass;
+    // HA nimmt höchstens 10 MB je Bild an: zu große Bilder (z. B. Farb-Scans) schrittweise verkleinern
+    for (let i = 0; i < 6 && blob.size > 9.5e6; i++) {
+      const bm = await createImageBitmap(blob), k = Math.min(.8, Math.sqrt(9e6 / blob.size)), cv = document.createElement('canvas');
+      cv.width = Math.round(bm.width * k); cv.height = Math.round(bm.height * k); cv.getContext('2d').drawImage(bm, 0, 0, cv.width, cv.height); bm.close();
+      blob = await new Promise(res => cv.toBlob(res, 'image/png'));
+    }
+    if (H && H.fetchWithAuth) {
+      try { const fd = new FormData(); fd.append('file', new File([blob], name, { type: blob.type || 'image/png' })); const r = await H.fetchWithAuth('/api/image/upload', { method: 'POST', body: fd }); if (r.ok) { const j = await r.json(); if (j && j.id) return `/api/image/serve/${j.id}/original`; } } catch (e) { /* Rückfall unten */ }
+    }
+    if (blob.size > 3e6) throw new Error('Bild-Ablage in HA nicht erreichbar und Datei zu groß für den Plan (' + Math.round(blob.size / 1e6) + ' MB)');
+    return await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); });
+  }
+  _tplPick(t, w) {
+    const fl = this._fl(), T = fl.template; if (!T) { this._tool = 'sel'; this._editBuild(); return; }
+    const hint = this.shadowRoot.getElementById('hint');
+    if (!this._tplP) { this._tplP = w; if (hint) hint.textContent = t === 'tplcal' ? 'Punkt 1 gesetzt – jetzt den zweiten Punkt der bekannten Strecke antippen' : 'Punkt in der Vorlage gesetzt – jetzt die Zielstelle im Plan antippen'; return; }
+    const a = this._tplP; this._tplP = null;
+    if (t === 'tplcal') {
+      const d = Math.hypot(w[0] - a[0], w[1] - a[1]); if (d < .01) return;
+      const v = prompt(`Gemessene Strecke in der Vorlage: ${d.toFixed(3)} m (aktueller Maßstab).\nWie lang ist sie in Wirklichkeit (Meter)?`, d.toFixed(2)); const real = v && parseFloat(String(v).replace(',', '.'));
+      if (!(real > 0)) { this._tool = 'sel'; this._editBuild(); return; }
+      const k = real / d, W = num(T.w), H = W * num(T.ar, .7), cx = num(T.x) + W / 2, cy = num(T.y) + H / 2, ncx = a[0] + (cx - a[0]) * k, ncy = a[1] + (cy - a[1]) * k;
+      T.w = +(W * k).toFixed(4); T.x = +(ncx - T.w / 2).toFixed(4); T.y = +(ncy - T.w * num(T.ar, .7) / 2).toFixed(4); if (T.pw_mm) T.scale = Math.round(T.w * 1000 / T.pw_mm);
+    } else { T.x = +(num(T.x) + w[0] - a[0]).toFixed(4); T.y = +(num(T.y) + w[1] - a[1]).toFixed(4); }
+    this._tool = 'sel'; this._commit(); this._editBuild();
+  }
+  // ---------------------------------------------------------- Parteien / Wohneinheiten
+  _unitPanel() {
+    const P = this._plan, PA = P.parties || [], U = P.units || [];
+    const own = Object.assign({ '': 'keine (alles normal zeigen)' }, Object.fromEntries(PA.map(x => ['party:' + x.id, 'Partei: ' + (x.name || x.id)])), Object.fromEntries(U.map(x => ['unit:' + x.id, 'Einheit: ' + (x.name || x.id)])));
+    const cnt = id => P.floors.reduce((n, f) => n + f.rooms.filter(r => !r.part_of && r.unit === id).length, 0);
+    return `<h4>Parteien und Wohneinheiten</h4><p>Ganzes Haus zeichnen (auch andere Etagen, Nachbarhäuser), dann Räume Wohneinheiten zuordnen und Einheiten Parteien (z. B. Mieter A, B, C).</p>
+      ${PA.map((x, i) => `<div class="row unr"><label>Partei<input data-un="p:${i}:name" value="${esc(x.name || '')}"></label><label class="cl">Farbe<input type="color" data-un="p:${i}:color" value="${x.color || '#4dc3ff'}"></label><button class="btn sm" data-a="pdel:${i}" title="Partei löschen">✕</button></div>`).join('')}
+      <div class="btns"><button class="btn sm" data-a="padd">+ Partei</button></div>
+      ${U.map((x, i) => `<div class="unb"><div class="row unr"><label>Wohneinheit<input data-un="u:${i}:name" value="${esc(x.name || '')}"></label><label class="cl">Farbe<input type="color" data-un="u:${i}:color" value="${x.color || '#4dc3ff'}"></label></div>
+        <label>gehört zu Partei<select data-un="u:${i}:party"><option value="">– keine Partei –</option>${PA.map(q => `<option value="${esc(q.id)}" ${q.id === x.party ? 'selected' : ''}>${esc(q.name || q.id)}</option>`).join('')}</select></label>
+        <div class="btns"><button class="btn sm ${this._tool === 'unitasg' && this._unitSel === x.id ? 'on' : ''}" data-a="uasg:${x.id}" title="Räume im Plan antippen = zuordnen / entfernen">🖌 Räume zuordnen (${cnt(x.id)})</button><button class="btn sm" data-a="udel:${i}">✕ löschen</button></div></div>`).join('')}
+      <div class="btns"><button class="btn sm" data-a="uadd">+ Wohneinheit</button></div>
+      ${U.length ? `<label>Eigene Sicht dieses Home Assistant<select data-un="own">${Object.entries(own).map(([k, v]) => `<option value="${esc(k)}" ${k === (P.own || '') ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+      <p>Fremde Einheiten erscheinen dann je nach Knopf 🏘 in der Leiste als Glasumriss, ganz oder gar nicht. Je Karte überschreibbar: <code>partei: &lt;id&gt;</code> oder <code>einheit: &lt;id&gt;</code>, <code>einheiten: an|glas|aus</code>.</p>` : ''}`;
+  }
+  // ---------------------------------------------------------- Export / Import
+  _expPanel() {
+    const P = this._plan, ex = this._ex || (this._ex = { scope: 'haus', det: { openings: 1, furniture: 1, devices: 1, pc: 1, areas: 1, walls: 1, views: 1, units: 1, building: 1, style: 1, entities: 1 } });
+    const sc = Object.assign({ haus: 'ganzes Haus (alle Etagen)', etage: 'nur diese Etage' }, Object.fromEntries((P.units || []).map(u => ['einheit:' + u.id, 'Wohneinheit: ' + (u.name || u.id)])));
+    const im = this._imp;
+    return `<h4>Exportieren</h4><label>Was<select data-ex="scope">${Object.entries(sc).map(([k, v]) => `<option value="${esc(k)}" ${k === ex.scope ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+      <p>Räume und Wände sind immer dabei. Zusätzlich:</p>${Object.entries(EXP_DETAIL).map(([k, v]) => `<label class="chk"><input type="checkbox" data-ex="det:${k}" ${ex.det[k] ? 'checked' : ''}> ${esc(v)}</label>`).join('')}
+      <div class="btns"><button class="btn" data-a="export">⬇ Exportieren (.json)</button></div><p>Einzelne Räume: Raum anklicken → „Raum exportieren“.</p>
+      <h4>Importieren</h4><label>Datei (.json aus einem Export)<input type="file" accept=".json,application/json" data-impfile></label>
+      ${im ? `<div class="unb"><p><b>${esc(im.name)}</b>: ${im.sum}</p>
+        <label>Wie einfügen<select data-ex="impmode">${Object.entries({ neu: 'als neue Etage(n) hinzufügen', hier: 'in diese Etage einfügen (Räume, Möbel, Geräte …)', ersetzen: 'ganzen Plan ersetzen' }).map(([k, v]) => `<option value="${k}" ${k === im.mode ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+        ${im.mode === 'hier' ? `<div class="row"><label>Versatz x (m)<input data-ex="impdx" type="number" step="0.01" value="${im.dx || 0}"></label><label>Versatz y (m)<input data-ex="impdy" type="number" step="0.01" value="${im.dy || 0}"></label></div>` : ''}
+        <div class="btns"><button class="btn" data-a="impgo">⬆ Importieren</button><button class="btn" data-a="impx">Abbrechen</button></div><p>Danach prüfen und 💾 Speichern – vorher ist nichts geändert.</p></div>` : ''}`;
+  }
+  async _export(scope, name) {
+    const ex = this._ex, P = this._plan, fl = this._fl(), det = Object.assign({}, ex.det);
+    const plan = expPlan(P, scope, det, fl);
+    if (!plan.floors.length) { alert('Nichts zum Exportieren gefunden.'); return; }
+    if (det.templates) for (const f of plan.floors) { const t = f.template; if (t && t.src && !t.src.startsWith('data:')) { try { const r = await fetch(t.src), b = await r.blob(); t.src = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); }); } catch (e) { delete f.template; } } }
+    const out = { format: 'home-twin-plan', version: 1, app: 'haus-grundriss ' + VERSION, exported: new Date().toISOString(), scope, name: name || scope, detail: det, plan };
+    const blob = new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }), a = document.createElement('a');
+    const fn = ('hometwin-' + (name || scope)).toLowerCase().replace(/[^a-z0-9äöüß_-]+/gi, '-').replace(/-+/g, '-') + '-' + new Date().toISOString().slice(0, 10) + '.json';
+    a.href = URL.createObjectURL(blob); a.download = fn; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }
+  async _impLoad(file) {
+    try {
+      const j = JSON.parse(await file.text()), plan = j && (j.format === 'home-twin-plan' ? j.plan : j.floors ? j : null);
+      if (!plan || !Array.isArray(plan.floors)) throw new Error('keine Home-Twin-Exportdatei');
+      const n = k => plan.floors.reduce((a, f) => a + ((f[k] || []).length), 0);
+      this._imp = { name: j.name || file.name, plan, mode: plan.floors.length > 1 ? 'neu' : 'hier', dx: 0, dy: 0,
+        sum: `${plan.floors.length} Etage(n), ${n('rooms')} Räume, ${n('openings')} Fenster/Türen, ${n('furniture')} Möbel, ${n('devices')} Geräte${(plan.units || []).length ? `, ${plan.units.length} Wohneinheit(en)` : ''}${plan.floors.some(f => f.template) ? ', Vorlage' : ''}` };
+    } catch (e) { alert('Import nicht möglich: ' + ((e && e.message) || e)); this._imp = null; }
+    this._side();
+  }
+  async _impGo() {
+    const im = this._imp; if (!im) return; const P = this._plan, src = clone(im.plan);
+    const taken = new Set(); P.floors.forEach(f => { taken.add('f:' + f.id); f.rooms.forEach(r => taken.add('r:' + r.id)); f.devices.forEach(d => taken.add('d:' + d.id)); });
+    const uniq = (k, id) => { let n = id, i = 2; while (taken.has(k + ':' + n)) n = id + '_' + i++; taken.add(k + ':' + n); return n; };
+    // Vorlagen aus der Datei in den Bild-Speicher legen
+    for (const f of src.floors) { const t = f.template; if (t && t.src && t.src.startsWith('data:')) { try { const b = await (await fetch(t.src)).blob(); t.src = await this._tplStore(b, 'vorlage.png'); } catch (e) { /* bleibt im Plan */ } } }
+    // Parteien / Einheiten zusammenführen
+    const umap = {}, pmap = {};
+    (src.parties || []).forEach(x => { const id = (P.parties || []).some(q => q.id === x.id) ? x.id + '_' + rid('') : x.id; pmap[x.id] = id; (P.parties = P.parties || []).push(Object.assign({}, x, { id })); });
+    (src.units || []).forEach(x => { const id = (P.units || []).some(q => q.id === x.id) ? x.id + '_' + rid('') : x.id; umap[x.id] = id; (P.units = P.units || []).push(Object.assign({}, x, { id, party: pmap[x.party] || x.party })); });
+    const fixRooms = f => { const rm = {}; f.rooms.forEach(r => { rm[r.id] = uniq('r', r.id); }); f.rooms.forEach(r => { r.id = rm[r.id]; if (r.part_of) r.part_of = rm[r.part_of] || r.part_of; if (r.unit) r.unit = umap[r.unit] || r.unit; }); f.devices.forEach(d => { if (d.id) d.id = uniq('d', d.id); }); return rm; };
+    if (im.mode === 'ersetzen') { if (!confirm('Ganzen Plan durch die Datei ersetzen? (Erst mit 💾 Speichern endgültig)')) return; this._plan = normPlan(src); this._floor = this._plan.floors[0].id; }
+    else if (im.mode === 'neu') {
+      src.floors.forEach(f => { const old = f.id; f.id = uniq('f', f.id); fixRooms(f); (src.views || []).forEach(v => { if (v.floor === old) { v.floor = f.id; v.id = uniq('v', v.id); P.views.push(v); } }); P.floors.push(f); });
+      this._plan = normPlan(P); this._floor = src.floors[0].id;
+    } else {
+      const fl = this._fl(), dx = num(im.dx), dy = num(im.dy), mv = o => { if (o && o.x != null) { o.x = r2(num(o.x) + dx); o.y = r2(num(o.y) + dy); } };
+      src.floors.forEach(f => {
+        fixRooms(f);
+        f.rooms.forEach(r => { r.points = r.points.map(q => [r2(q[0] + dx), r2(q[1] + dy)]); if (r.label_x != null) { r.label_x = num(r.label_x) + dx; r.label_y = num(r.label_y) + dy; } fl.rooms.push(r); });
+        (f.walls || []).forEach(w => { w.a = [w.a[0] + dx, w.a[1] + dy]; w.b = [w.b[0] + dx, w.b[1] + dy]; fl.walls.push(w); });
+        (f.areas || []).forEach(a => { a.points = a.points.map(q => [q[0] + dx, q[1] + dy]); fl.areas.push(a); });
+        (f.openings || []).forEach(o => { mv(o); fl.openings.push(o); });
+        (f.furniture || []).forEach(o => { mv(o); fl.furniture.push(o); });
+        (f.devices || []).forEach(d => { mv(d); (d.spots || []).forEach(mv); if (Array.isArray(d.ropes)) d.ropes = d.ropes.map(L => L.map(q => [q[0] + dx, q[1] + dy])); fl.devices.push(d); });
+        if (f.template && !fl.template) { f.template.x = num(f.template.x) + dx; f.template.y = num(f.template.y) + dy; fl.template = f.template; }
+      });
+      this._plan = normPlan(P);
+    }
+    this._imp = null; this._commit(); this._editBuild();
   }
   _entList(dom) {
     const st = (this._hass && this._hass.states) || {}, F = new Set(this._entFirst || []), ids = Object.keys(st).filter(id => !dom || dom.some(d => id.startsWith(d + '.'))).sort((a, b) => (F.has(b) - F.has(a)) || (a < b ? -1 : a > b ? 1 : 0));
@@ -2514,6 +3141,7 @@ class HausGrundriss extends HTMLElement {
       h = `<h4>Etage</h4><div class="row">${`<label>Name<input data-pf="flname" value="${esc(fl.name)}"></label><label>Ebene<input data-pf="fllevel" type="number" value="${fl.level}"></label>`}</div>
         <label>ID (für Ausschnitte / BLE)<input data-pf="flid" value="${esc(fl.id)}"></label>
         <div class="btns"><button class="btn" data-a="addfl">+ Etage</button><button class="btn warn" data-a="delfl">🗑 Etage löschen</button></div>
+        ${this._tplPanel(fl)}${this._unitPanel()}${this._expPanel()}
         <h4>Größe der Beschriftungen</h4><div class="row"><label>Symbole, Werte, Namen (%)<input data-pf="st_scale" type="number" min="40" max="300" step="10" value="${Math.round(num((P.style || {}).scale, 1) * 100)}"></label><label>Raumnamen (%)<input data-pf="st_room_scale" type="number" min="40" max="400" step="10" value="${Math.round(num((P.style || {}).room_scale, 1) * 100)}"></label></div><p>100 % = Grundgröße. Gilt in der Übersicht, im Editor und in allen Ausschnitten (pro Tablet zusätzlich mit <b>zoom:</b> in der Karte).</p>
         <h4>Schatten der Raumnamen</h4>${pclr('room_shadow_color', 'Farbe', '#000000')}<div class="row"><label>Deckkraft %<input data-pf="st_room_shadow_opacity" type="number" min="0" max="100" step="5" value="${Math.round(num((P.style || {}).room_shadow_opacity, 1) * 100)}"></label><label>Unschärfe px<input data-pf="st_room_shadow_blur" type="number" min="0" max="30" step="1" value="${num((P.style || {}).room_shadow_blur, 4)}"></label></div><div class="row"><label>Versatz X px<input data-pf="st_room_shadow_x" type="number" step="1" value="${num((P.style || {}).room_shadow_x, 0)}"></label><label>Versatz Y px<input data-pf="st_room_shadow_y" type="number" step="1" value="${num((P.style || {}).room_shadow_y, 1)}"></label></div>
         <h4>Farben (Standard für den ganzen Plan)</h4>${pclr('room_label', 'Raumnamen', '#80858f')}${pclr('label', 'Gerätenamen', '#aeb2b9')}${pclr('heater', 'Heizkörper', '#5a5f69')}${pclr('heater_heat', 'Heizkörper beim Heizen', '#ff8a3d')}${pclr('rail', 'Geländer', '#6c717b')}${pclr('area_label', 'Namen der Außenflächen', '#8fae88')}
@@ -2545,7 +3173,8 @@ class HausGrundriss extends HTMLElement {
       const areaUI = !Object.keys(hA).length ? '' : `<h4>Home-Assistant-Bereich</h4>${sel('area', 'Verknüpfter Bereich', o.area || '', Object.assign({ '': `automatisch über den Namen${auto ? ' → ' + hA[auto].name : ' (kein passender Bereich)'}`, '-': 'keiner' }, Object.fromEntries(Object.values(hA).sort((x, y) => x.name.localeCompare(y.name, 'de')).map(x => [x.area_id, x.name]))))}
         <p>${aidE ? `Antippen des Raumnamens zeigt die Geräte aus „${esc(hA[aidE].name)}“. Bei den Sensor-Feldern unten stehen Entitäten dieses Bereichs oben in der Liste.` : 'Ohne Bereich ist der Raumname nicht antippbar.'}</p>
         ${sug.length ? `<p><b>Noch nicht im Plan (${sug.length}):</b> antippen = in die Raummitte setzen, danach an die richtige Stelle ziehen.</p><div class="sugl">${sug.slice(0, 40).map(id => `<button class="btn sm" data-a="areaadd:${esc(id)}" title="${esc(id)}">+ ${esc(String((stx[id] && stx[id].attributes.friendly_name) || id))}</button>`).join('')}</div>` : aidE ? '<p>Alle Lichter, Schalter, Thermostate und Kontakte dieses Bereichs sind schon im Plan.</p>' : ''}`;
-      h = `<h4>Raum</h4>${inp('name', 'Name', o.name)}<div class="row">${inp('id', 'ID', o.id)}${sel('floor', 'Boden', o.floor, FLOORTYPES)}</div>${areaUI}
+      const unitUI = (P.units || []).length && !o.part_of ? sel('unit', 'Wohneinheit', o.unit || '', Object.assign({ '': '– keine / gemeinsam –' }, Object.fromEntries(P.units.map(x => [x.id, (x.name || x.id) + ((P.parties || []).find(q => q.id === x.party) ? ' · ' + P.parties.find(q => q.id === x.party).name : '')])))) : '';
+      h = `<h4>Raum</h4>${inp('name', 'Name', o.name)}<div class="row">${inp('id', 'ID', o.id)}${sel('floor', 'Boden', o.floor, FLOORTYPES)}</div>${unitUI}<div class="btns"><button class="btn sm" data-a="exportroom">⬇ Raum exportieren</button></div>${areaUI}
         ${sel('part_of', 'Gehört zu Raum (Teilfläche)', o.part_of || '', parents)}<p>Teilfläche: zählt nicht als eigener Raum, kein eigener Name, keine Wand zum Hauptraum – zum Zusammensetzen eines Raums aus mehreren Flächen.</p>
         ${clr('label_color', 'Farbe Raumname', o.label_color, (P.style || {}).room_label || '#80858f')}<p>Raumnamen im Plan ziehen = verschieben.</p><div class="btns">${lreset}</div>
         <h4>Werte auf der Raum-Tafel</h4>${ent('temperature', 'Ist-Temperatur: Sensor', o.temperature, ['sensor'])}${sel('temp_src', 'Ist-Temperatur kommt von', o.temp_src || 'auto', { auto: 'automatisch (Sensor, sonst Thermostat)', sensor: 'nur vom Sensor', thermostat: 'vom Thermostat' })}
@@ -2610,7 +3239,7 @@ class HausGrundriss extends HTMLElement {
         <div class="btns"><button class="btn" data-a="flip">⇅ Seite wechseln</button>${o.type === 'door' ? `<button class="btn" data-a="hinge">⇆ Anschlag ${o.hinge === 'right' ? 'rechts' : 'links'}</button>` : ''}</div><p>Ziehen = entlang der Wände verschieben (rastet an der nächsten Wand ein).</p>${tools}`;
     } else if (s.t === 'dev') {
       const dom = { tablet: ['sensor', 'binary_sensor', 'switch', 'light', 'media_player'], light: ['light'], switch: ['switch', 'input_boolean', 'fan'], climate: ['climate'], sensor: ['sensor'], binary: ['binary_sensor'], tracker: ['device_tracker', 'person', 'sensor'] }[o.type];
-      h = `<h4>Gerät</h4>${sel('type', 'Typ', o.type, TYPES)}${o.type === 'bleproxy' ? '' : ent('entity', 'Entität', o.entity, dom)}${inp('name', o.type === 'bleproxy' ? 'Name (leer = Name des Proxys)' : 'Name (leer = Name aus HA)', o.name)}
+      h = `<h4>Gerät</h4>${sel('type', 'Typ', o.type, TYPES)}${o.type === 'bleproxy' || o.type === 'pc' ? '' : ent('entity', 'Entität', o.entity, dom)}${inp('name', o.type === 'bleproxy' ? 'Name (leer = Name des Proxys)' : 'Name (leer = Name aus HA)', o.name)}
         ${clr('label_color', 'Schriftfarbe Name', o.label_color, (P.style || {}).label || '#aeb2b9')}<label class="chk"><input type="checkbox" data-f="hide_name" ${o.hide_name ? 'checked' : ''}> Namen im Plan ausblenden</label><p>Namen im Plan ziehen = verschieben (Symbol bleibt stehen). Ausgeblendete Namen erscheinen im Editor blass, in der Legende bleiben sie.</p><div class="btns">${lreset}</div>
         ${o.type === 'sensor' ? ent('humidity', 'Zweiter Wert (z. B. Feuchte, optional)', o.humidity, ['sensor']) : ''}
         ${o.type === 'climate' ? `${sel('heater', 'Heizung', o.heater || 'radiator', { radiator: 'Heizkörper', floor: 'Fußbodenheizung', none: 'keine Anzeige' })}
@@ -2656,6 +3285,7 @@ class HausGrundriss extends HTMLElement {
             <p><b>Kalibrieren:</b> einen hinzugefügten Tag (z. B. BC021) genau 1 m vor diesen Proxy legen, ein paar Sekunden warten, dann den Knopf drücken. <b>Dämpfung:</b> 2 = freie Sicht, 2,5 = Wohnung (Standard), 3–4 = viele Wände.</p>
             <p>Ortung und Raum-Erkennung rechnen mit der Position im Plan – Proxy dorthin ziehen, wo er wirklich steht, und speichern. Ab 3 Proxys pro Etage wird trianguliert.</p>`; })() : ''}
         ${o.type === 'tracker' ? `<p>Position kommt später aus den Attributen <b>x</b>, <b>y</b> (Meter) und optional <b>floor</b> (Etagen-ID) der Entität – vorbereitet für BLE.</p>${inp('color', 'Farbe', o.color || '#a36bff', 'color')}` : ''}
+        ${o.type === 'pc' ? this._pcEd(o, inp) : ''}
         <div class="row">${inp('x', 'x', o.x, 'number')}${inp('y', 'y', o.y, 'number')}</div>${tools}`;
     } else if (s.t === 'furn') {
       h = `<h4>${o.model !== undefined ? '3D-Modell' : 'Möbel / Bild'}</h4>${o.model !== undefined ? `<label>Modell-Datei (.dae aus SketchUp oder .glb)<input data-f="model" value="${esc(o.model)}" placeholder="/local/grundriss/moebel/sofa.dae"></label>
@@ -2767,6 +3397,6 @@ if (!customElements.get('haus-grundriss')) customElements.define('haus-grundriss
 if (!customElements.get('home-twin-card')) customElements.define('home-twin-card', class HomeTwinCard extends HausGrundriss { });
 window.customCards = window.customCards || [];
 if (!window.customCards.some(c => c.type === 'home-twin-card')) window.customCards.push({ type: 'home-twin-card', name: 'Home Twin', description: 'Digitaler Zwilling: Grundriss mit Etagen, Räumen, Geräten, Möbeln und Ausschnitten für Raum-Panels (Plan in der Integration home_twin)' });
-window.HausGrundriss = window.HomeTwin = { VERSION, BASE, normPlan, bldOf, planSource, FURN, DEFS, FLOORTYPES, AREATYPES, areaOk, areaW, floorWalls, floorBBox, openingBand, emitters, isOn, lightCol, heatingOn, contactState, resolveEnt, realTex, heaterDim, HEATERS, dayLight, opRooms, roomGrp, roomAt, edgeKind, pip };
+window.HausGrundriss = window.HomeTwin = { VERSION, BASE, pcDim, pcState, pcSrc, PC_COL, PC_STYLE, normPlan, bldOf, planSource, FURN, DEFS, FLOORTYPES, AREATYPES, areaOk, areaW, floorWalls, floorBBox, openingBand, emitters, isOn, lightCol, heatingOn, contactState, resolveEnt, realTex, heaterDim, HEATERS, dayLight, opRooms, roomGrp, roomAt, edgeKind, pip };
 console.info(`%c HOME TWIN %c ${VERSION} `, 'background:#4dc3ff;color:#000;font-weight:700', 'background:#222;color:#fff');
 })();

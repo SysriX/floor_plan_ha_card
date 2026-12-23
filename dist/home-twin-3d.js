@@ -6,7 +6,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 
-export const VERSION3D = '2.10.0-beta.1';
+export const VERSION3D = '2.12.0-beta.1';
 const HG = () => window.HausGrundriss;
 const num = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -373,6 +373,11 @@ export class Twin3D {
     const fy = .01 + (fl.areas || []).length * .006;
     // Böden
     fl.rooms.forEach(r => { if (r.points.length >= 3) R.add(flat(r.points, fy, patMat(G.FLOORTYPES[r.floor] ? r.floor : 'wood'))); });
+    // fremde Wohneinheiten (Sicht einer Partei): gläserner Raumkörper mit feinen Kanten
+    if ((fl._glass || []).length) {
+      const gm = mat('unitglass', () => new THREE.MeshStandardMaterial({ color: '#9cc4ff', transparent: true, opacity: .05, depthWrite: false, side: THREE.DoubleSide })), em = mat('unitedge', () => new THREE.LineBasicMaterial({ color: '#9cc4ff', transparent: true, opacity: .35, depthWrite: false }));
+      fl._glass.forEach(r => { if (r.points.length < 3 || r.part_of) return; const o = prism(r.points, .01, H, gm, false); o.renderOrder = 2; o.add(new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry, 25), em)); R.add(o); });
+    }
     this.fy = fy;
     if (!sty.skirting_off) {
       const skH = clamp(num(sty.skirting_h, .06), .02, .2), skT = .014;
@@ -756,6 +761,8 @@ export class Twin3D {
       decals.forEach(p => { p.visible = false; p.renderOrder = 3; });
       const fo = { on: false, L: gl, base: .45, ph: Math.random() * 6 }; this.flames.push(fo);
       this.dyn.push(st => { const on = G.heatingOn(st[d.entity]) && (this.cfg && (this.cfg.flammen3d ?? this.cfg.flames_3d)) !== false; fo.on = on; gl.visible = on; gl.intensity = on ? fo.base : 0; decals.forEach(p => { p.visible = on; }); });
+    } else if (d.type === 'pc') {
+      this._pc(d);
     } else if (d.type === 'tablet') {
       const g = new THREE.Group(); g.position.set(num(d.x), 1.45, num(d.y)); g.rotation.y = -num(d.rotate) * RAD; g.userData.cutAll = true; R.add(g);
       const body = new THREE.Mesh(new THREE.BoxGeometry(.28, .19, .02), mat('tab', () => std('#1b1d20', { roughness: .4 }))); body.position.z = .01;
@@ -764,6 +771,53 @@ export class Twin3D {
     }
   }
 
+  // Arbeitsplatz: Monitore (Bildschirm leuchtet bei „an“), Gehäuse mit Power-LED, Tastatur, Maus, Lautsprecher – oder eigene 3D-Modelle
+  _pc(d) {
+    const G = HG(), g = new THREE.Group(); g.position.set(num(d.x), 0, num(d.y)); g.rotation.y = -num(d.rotate) * RAD; this.root.add(g);
+    const na = G.pcState({}, d) === 'na', grey = mat('pc:grey', () => std('#8a8f98', { roughness: .85 }));
+    const scrM = na ? mat('pc:scrNa', () => std('#5a5f69', { roughness: .4 })) : std('#0b0c0e', { emissive: '#3a9be0', emissiveIntensity: 0, roughness: .25, metalness: .1 });
+    const ledM = na ? grey : std('#1d2a20', { emissive: '#3ddc84', emissiveIntensity: 0 });
+    const darkM = na ? grey : mat('pc:dark', () => std('#101113', { roughness: .6 })), keysM = na ? grey : mat('pc:keys', () => std('#3a3e45', { roughness: .7 }));
+    (d.parts || []).forEach(p => {
+      const [w, dp, h] = G.pcDim(p), col = p.color || (G.PC_COL || {})[p.kind] || '#25282d', bm = na ? grey : mat('pc:' + col, () => std(col, { roughness: .55, metalness: .15 }));
+      const q = new THREE.Group(); q.position.set(num(p.dx), num(p.z), num(p.dy)); q.rotation.y = -num(p.rot) * RAD; g.add(q);
+      const box = (bw, bh, bd, x, y, z, m) => { const o = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), m); o.position.set(x, y, z); o.castShadow = true; o.receiveShadow = true; q.add(o); return o; };
+      const cyl = (r, len, x, y, z, m) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 24), m); o.rotation.x = Math.PI / 2; o.position.set(x, y, z); q.add(o); return o; };
+      if (p.model) { loadModel(p.model).then(sc => { q.add(fitModel(sc, w, dp, h)); redrawAll(); }).catch(e => console.warn('haus-grundriss PC-Modell', p.model, e)); return; }
+      if (p.kind === 'monitor') {
+        const lift = p.wall ? 0 : .1;
+        if (!p.wall) { box(.22, .012, .17, 0, .006, -.03, bm); box(.045, lift + h * .45, .03, 0, (lift + h * .45) / 2, -.055, bm); }
+        if (p.style === 'curved') {
+          const Rr = 1.5, an = w / Rr, back = new THREE.Mesh(new THREE.CylinderGeometry(Rr, Rr, h, 40, 1, true, -an / 2, an), mat('pc:cb' + (na ? 'g' : col), () => std(na ? '#8a8f98' : col, { roughness: .55, side: THREE.DoubleSide })));
+          back.position.set(0, lift + h / 2, -Rr - .012); back.castShadow = true; q.add(back);
+          const sc = new THREE.Mesh(new THREE.CylinderGeometry(Rr, Rr, h - .02, 40, 1, true, -(an - .014) / 2, an - .014), scrM); sc.position.set(0, lift + h / 2, -Rr + .002); q.add(sc);
+        } else {
+          box(w, h, .025, 0, lift + h / 2, -.012, bm);
+          const sc = new THREE.Mesh(new THREE.PlaneGeometry(w - .02, h - .02), scrM); sc.position.set(0, lift + h / 2, .0015); q.add(sc);
+        }
+      } else if (p.kind === 'laptop') {
+        box(w, .018, dp, 0, .009, 0, bm); box(w - .03, .002, dp * .42, 0, .019, -dp * .18, keysM);
+        const pv = new THREE.Group(); pv.position.set(0, .018, -dp / 2); pv.rotation.x = -.26; q.add(pv);
+        const lid = new THREE.Mesh(new THREE.BoxGeometry(w, dp * .95, .008), bm); lid.position.set(0, dp * .475, 0); lid.castShadow = true; pv.add(lid);
+        const sc = new THREE.Mesh(new THREE.PlaneGeometry(w - .03, dp * .95 - .03), scrM); sc.position.set(0, dp * .475, .0045); pv.add(sc);
+      } else if (p.kind === 'case') {
+        box(w, h, dp, 0, h / 2, 0, bm); box(w * .86, h * .9, .004, 0, h / 2, dp / 2 + .002, darkM);
+        const led = new THREE.Mesh(new THREE.SphereGeometry(.009, 12, 8), ledM); led.position.set(h < .16 ? w * .36 : 0, h < .16 ? h / 2 : h - .04, dp / 2 + .006); q.add(led);
+      } else if (p.kind === 'keyboard') {
+        box(w, h * .55, dp, 0, h * .275, 0, bm); box(w - .02, .008, dp - .02, 0, h * .55 + .004, 0, keysM);
+      } else if (p.kind === 'mouse') {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(.5, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), bm); m.scale.set(w, h * 2, dp); m.castShadow = true; q.add(m);
+      } else if (p.kind === 'soundbar') {
+        box(w, h, dp, 0, h / 2, 0, bm); box(w * .96, h * .7, .003, 0, h / 2, dp / 2 + .002, darkM);
+      } else {   // Lautsprecher, Subwoofer
+        box(w, h, dp, 0, h / 2, 0, bm);
+        const big = p.kind === 'sub' || h > .5, r1 = Math.min(w, h) * (big ? .34 : .3);
+        cyl(r1, .012, 0, big ? h * .35 : h * .38, dp / 2 + .004, darkM);
+        if (p.kind === 'speaker') cyl(Math.min(w, h) * .1, .012, 0, big ? h * .78 : h * .78, dp / 2 + .004, darkM);
+      }
+    });
+    if (!na) this.dyn.push(st => { const on = G.pcState(st, d) === 'on'; scrM.emissiveIntensity = on ? .42 : 0; scrM.color.set(on ? '#0a1722' : '#0b0c0e'); ledM.emissiveIntensity = on ? .7 : 0; ledM.color.set(on ? '#3ddc84' : '#1d2a20'); });
+  }
   states(hass) {
     const st = (hass && hass.states) || {}, dl = HG().dayLight ? HG().dayLight(st, this.cfg || {}) : { up: true, el: 45, az: 160, df: 1, cf: 1 };
     const up = dl.up, df = dl.df;

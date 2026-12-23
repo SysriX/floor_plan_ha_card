@@ -14,6 +14,10 @@
 
 ![Floor Plan Card – Built-in editor](docs/images/editor.png)
 
+**Tracing a background plan**
+
+![Floor Plan Card – Tracing a background plan](docs/images/tracing-template.jpg)
+
 </details>
 
 A central, editable floor plan of your home for Home Assistant – a "digital twin" in 2D and 3D.
@@ -22,7 +26,7 @@ Draw floors, rooms, walls, windows/doors, outdoor areas and furniture in the bui
 show named **cut-outs** of the same plan, so a change to the plan applies everywhere at once.
 
 - Card types: `custom:home-twin-card` and `custom:haus-grundriss` (same card, old name kept for compatibility)
-- Version: 2.33.1-beta.1 (3D module `home-twin-3d.js` 2.10.0-beta.1)
+- Version: 2.36.0-beta.1 (3D module `home-twin-3d.js` 2.12.0-beta.1)
 - UI language: German (English translation not yet available). Option names are German and kept for compatibility.
 
 > Built for the author's own home. All coordinates are in meters (x to the right, y down).
@@ -33,6 +37,11 @@ show named **cut-outs** of the same plan, so a change to the plan applies everyw
   per-wall thickness/height, doors and windows on walls, outdoor areas (lawn, garden, hedge, deck, paving,
   gravel, water, asphalt) and paths, furniture symbols, own images and own 3D models, undo/redo, snapping grid,
   multiple floors.
+- Background plan per floor for tracing (PDF, DXF, PNG, JPG, SVG), visible only in the editor by default,
+  see [Tracing a background plan](#tracing-a-background-plan).
+- Residential units and parties: assign rooms to units, show other units as glass outline or hide them.
+- Export/import of the whole house, a floor, a unit or a single room as JSON.
+- PC workplaces with monitors, case and peripherals, status and actions.
 - Devices on the plan: light (with light cone in the light color), switch, thermostat (current › target,
   flame while heating), sensor values, detectors, BLE position (entity attributes `x`, `y`, `floor`).
 - Window/door states (open/tilted/closed), pulsing when open while the alarm is armed or heating is on.
@@ -111,6 +120,24 @@ alarm_entity: alarm_control_panel.home_alarm
 Further 3D options: `wandhoehe`, `schatten3d: false`, `bewegen3d: false`, `tageslicht: false`, `knopf3d: false`,
 `gebaeude: wohnung|etage|haus`, `raum_tippen: true|false`.
 
+## Tracing a background plan
+
+Every floor can have its own background plan to draw rooms, walls, doors and windows on top of.
+
+1. Open the editor, choose the floor, select nothing, and load a file under **Vorlage** (template).
+   Supported: PDF (page selectable), DXF (ASCII), PNG, JPG, SVG. Save DWG files as DXF or PDF first.
+2. Set the size: enter the plan scale for a PDF (e.g. 1:100), or use **📏 Maßstab: 2 Punkte**, tap two points and
+   enter their real distance. DXF files with units are sized automatically.
+3. Align it with **✥ Verschieben: Punkt → Ziel** (tap a point on the template, then its target), or enter position
+   and rotation. Opacity and light/dark lines are adjustable.
+4. Draw on top. The 🗺 button in the toolbar hides and shows the templates while editing.
+
+Outside the editor the template is hidden. To show it there for a floor, enable **auch außerhalb des Editors
+anzeigen**; `vorlage: false` in a card always hides it. Images are stored in Home Assistant's image storage
+(at most 10 MB each, larger ones are scaled down automatically), not in the plan itself.
+
+> Files in Home Assistant's image storage can be opened without login by anyone who knows their random address.
+
 ## User data folders
 
 Not part of this repository – create them yourself if you use the feature:
@@ -123,4 +150,5 @@ Not part of this repository – create them yourself if you use the feature:
 ## Licenses
 
 - Code: MIT License, see [LICENSE](LICENSE).
-- `dist/vendor/`: [three.js](https://threejs.org/) and its loaders/controls, MIT License (see `dist/vendor/three-LICENSE.txt`).
+- `dist/vendor/`: [three.js](https://threejs.org/) and its loaders/controls, MIT License (see `dist/vendor/three-LICENSE.txt`);
+  [PDF.js](https://mozilla.github.io/pdf.js/), Apache License 2.0 (see `dist/vendor/pdfjs-LICENSE.txt`).
