@@ -6,7 +6,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 
-export const VERSION3D = '2.14.0-beta.1';
+export const VERSION3D = '2.15.0-beta.1';
 const HG = () => window.HausGrundriss;
 const num = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -503,7 +503,7 @@ export class Twin3D {
     const { plan, cfg } = o, fl = this.only ? this._onlyFl(o.fl, plan, this.only) : o.fl; this.fl = fl;
     const H = clamp(num(cfg.wandhoehe ?? cfg.wall_height, num(plan.wall.height, 2.5)), .3, 6);
     this.half = !!cfg._half;
-    const key = JSON.stringify([this.half, this.bld, this.bldMode, this.nb, this.un, this.only, cfg.wand_schnitt ?? cfg.wall_cut, fl.rooms, fl.walls, fl.openings.map(x => [x.x, x.y, x.rotate, x.length, x.type, x.hinge, x.sill, x.height, x.door_mat, x.leaf_color, x.frame_color, x.glass_type, x.panes, x.win_pos, x.no_sill_board, x.handle_open, x.handle_other, x.handle_color]), fl.furniture.map(m => Object.assign({}, m, { src: m.src ? m.src.length : 0, top: m.top ? m.top.length : 0 })), fl.areas, fl.devices.map(d => [d.type, d.x, d.y, d.lamp, d.spots, d.mount_height, d.heater, d.heater_length, d.heater_rotate, d.rotate, d.beam_dir, d.beam_tilt, d.beam_spread, d.radius, d.heater_kind, d.heater_height, d.heater_depth, d.heater_elev, d.heater_color, d.glow_color]), plan.wall, plan.style, H, cfg.schatten3d ?? cfg.shadows_3d, cfg.flammen3d]);
+    const key = JSON.stringify([this.half, this.bld, this.bldMode, this.nb, this.un, this.only, cfg.wand_schnitt ?? cfg.wall_cut, fl.rooms, fl.walls, fl.openings.map(x => [x.x, x.y, x.rotate, x.length, x.type, x.hinge, x.sill, x.height, x.door_mat, x.leaf_color, x.frame_color, x.glass_type, x.panes, x.win_pos, x.no_sill_board, x.handle_open, x.handle_other, x.handle_color, x.fields, x.top_light, x.door_kind, x.elev, x.entity, x.tilt]), fl.furniture.map(m => Object.assign({}, m, { src: m.src ? m.src.length : 0, top: m.top ? m.top.length : 0 })), fl.areas, fl.devices.map(d => [d.type, d.x, d.y, d.lamp, d.spots, d.mount_height, d.heater, d.heater_length, d.heater_rotate, d.rotate, d.beam_dir, d.beam_tilt, d.beam_spread, d.radius, d.heater_kind, d.heater_height, d.heater_depth, d.heater_elev, d.heater_color, d.glow_color]), plan.wall, plan.style, H, cfg.schatten3d ?? cfg.shadows_3d, cfg.flammen3d]);
     this.shadows = (cfg.schatten3d ?? cfg.shadows_3d) !== false;
     this.renderer.shadowMap.enabled = this.shadows; this.sun.castShadow = this.shadows;
     if (key !== this.key) { this.key = key; this._build(plan, fl, H, o.hass); }
@@ -567,7 +567,7 @@ export class Twin3D {
           if (!G.pip([mid[0] + nn[0] * .02, mid[1] + nn[1] * .02], P)) nn = [-nn[0], -nn[1]];
           const tw = r.wall_thickness && r.wall_thickness[j] != null ? r.wall_thickness[j] : kind === 'ext' ? plan.wall.outer : plan.wall.inner; if (tw <= 0) return;
           const off = kind === 'int' ? tw / 2 : 0, cuts = [];
-          fl.openings.forEach(op => { if (op.type === 'window' || num(op.elev) > .05) return; const dx = op.x - a[0], dy = op.y - a[1], s = dx * u[0] + dy * u[1], d = Math.abs(-dx * u[1] + dy * u[0]); if (d < .12 && s > -op.length / 2 && s < L + op.length / 2) cuts.push([s - op.length / 2, s + op.length / 2]); });
+          fl.openings.forEach(op => { if ((op.type === 'window' ? num(op.sill, .9) : num(op.elev)) > .05) return; const dx = op.x - a[0], dy = op.y - a[1], s = dx * u[0] + dy * u[1], d = Math.abs(-dx * u[1] + dy * u[0]); if (d < .12 && s > -op.length / 2 && s < L + op.length / 2) cuts.push([s - op.length / 2, s + op.length / 2]); });
           cuts.sort((x, y) => x[0] - y[0]); let c0 = 0; const seg = [];
           cuts.forEach(([s0, s1]) => { if (s0 > c0) seg.push([c0, Math.min(L, s0)]); c0 = Math.max(c0, s1); }); if (c0 < L) seg.push([c0, L]);
           seg.forEach(([s0, s1]) => { if (s1 - s0 < .02) return; const sm = (s0 + s1) / 2, o = new THREE.Mesh(new THREE.BoxGeometry(s1 - s0, skH, skT), m); o.position.set(a[0] + u[0] * sm + nn[0] * (off + skT / 2), fy + skH / 2, a[1] + u[1] * sm + nn[1] * (off + skT / 2)); o.rotation.y = -Math.atan2(u[1], u[0]); o.receiveShadow = true; R.add(o); });
@@ -803,9 +803,10 @@ export class Twin3D {
   }
   _opening(op, k, walls, H) {
     if (op.type === 'passage') return this._passage(op, walls);
-    const G = HG(), [y0, y1] = G.openingBand(op, walls), yc = (y0 + y1) / 2, Ln = op.length, hl = Ln / 2, [z0, z1] = opRange(op, H), th = Math.max(.04, y1 - y0);
+    const F = !op._part && HG().opFields(op); if (F) return this._fields(op, k, walls, H, F);
+    const G = HG(), [y0, y1] = op._band || G.openingBand(op, walls), yc = (y0 + y1) / 2, Ln = op.length, hl = Ln / 2, [z0, z1] = opRange(op, H), th = Math.max(.04, y1 - y0);
     const g = new THREE.Group(); g.position.set(op.x, 0, op.y); g.rotation.y = -num(op.rotate) * RAD; g.scale.x = op.hinge === 'right' ? -1 : 1; g.userData.cutAll = true; this.root.add(g);
-    const frameM = mat('frame', () => std(FRAME, { roughness: .5 }));
+    const frameM = op.type === 'window' && op.frame_color ? mat('frame:' + op.frame_color, () => std(op.frame_color, { roughness: .5 })) : mat('frame', () => std(FRAME, { roughness: .5 }));
     if (op.type === 'window') {
       const os = y0 + y1 > .001 ? 1 : y0 + y1 < -.001 ? -1 : 1, fd = Math.min(th, .08), wz = op.win_pos === 'out' ? yc + os * (th / 2 - fd / 2) : op.win_pos === 'in' ? yc - os * (th / 2 - fd / 2) : yc, inner = yc - os * th / 2;
       const fw = .05, box = (w, h, d, x, y, z, m) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); b.castShadow = true; b.receiveShadow = true; g.add(b); return b; };
@@ -813,35 +814,31 @@ export class Twin3D {
       box(fw, z1 - z0, fd, -hl + fw / 2, (z0 + z1) / 2, wz, frameM); box(fw, z1 - z0, fd, hl - fw / 2, (z0 + z1) / 2, wz, frameM);
       // Fensterbank innen (von der Rahmenkante bis 3 cm vor die Wand)
       const fbz0 = wz - os * fd / 2, fbz1 = inner - os * .03, fbd = Math.abs(fbz1 - fbz0);
-      if (!op.no_sill_board && fbd > .02 && z0 > .05) box(Ln + .06, .025, fbd, 0, z0 - .0125, (fbz0 + fbz1) / 2, mat('sillb', () => std('#e9e7e2', { roughness: .45 })));
-      const ledM = std('#3ddc84', { emissive: '#3ddc84', emissiveIntensity: .9 }), led = box(Ln - .1, .012, .03, 0, z0 + .006, inner - os * .02, ledM); led.castShadow = false;
+      if (!op.no_sill_board && fbd > .02 && z0 > .05) box(Ln + (op._part ? 0 : .06), .025, fbd, 0, z0 - .0125, (fbz0 + fbz1) / 2, mat('sillb', () => std('#e9e7e2', { roughness: .45 })));
+      const ledM = std('#3ddc84', { emissive: '#3ddc84', emissiveIntensity: .9 }), led = box(Ln - .1, .012, .03, 0, z0 + .006, inner - os * .02, ledM); led.castShadow = false; led.visible = !op._fixed;
       const pivot = new THREE.Group(); pivot.position.set(-hl + fw, z0 + fw, wz); g.add(pivot);
-      if (Math.abs(y0 + y1) > .001) {
-        const wl = new THREE.SpotLight('#e4ecff', 0, 7.5, 64 * RAD, 1, 2); wl.position.set(0, (z0 + z1) / 2 + .25, wz + os * .8); wl.target.position.set(0, Math.max(0, z0 - .8), wz - os * 3.2);
-        wl.shadow.mapSize.set(512, 512); wl.shadow.bias = -.001; wl.shadow.normalBias = .02; wl.shadow.camera.near = .2; g.add(wl, wl.target);
-        this.winLights.push({ L: wl, a: clamp(Ln * (z1 - z0) / 1.6, .25, 2.2) });
-      }
+      if (!op._part) this._winLight(g, Ln, z0, z1, y0, y1, wz, os);
       const pane = new THREE.Group(), pw = Ln - 2 * fw, ph = z1 - z0 - 2 * fw; pivot.add(pane);
       const glass = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, .012), mat('glass', () => new THREE.MeshPhysicalMaterial({ color: GLASS, transparent: true, opacity: .22, roughness: .05, metalness: 0, depthWrite: false })));
       glass.position.set(pw / 2, ph / 2, 0); pane.add(glass);
-      const sash = (w, h, x, y) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, .04), frameM); b.position.set(x, y, 0); b.castShadow = true; pane.add(b); };
+      const sash = (w, h, x, y) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, .04), frameM); b.position.set(x, y, 0); b.castShadow = true; b.receiveShadow = !!op._part; pane.add(b); };
       sash(pw, .035, pw / 2, .0175); sash(pw, .035, pw / 2, ph - .0175); sash(.035, ph, .0175, ph / 2); sash(.035, ph, pw - .0175, ph / 2);
       this.dyn.push(st => {
-        const s = op.entity ? G.contactState(st, op) : 'na', c = CCOL[s] || CCOL.na;
+        const s = op.entity && !op._fixed ? G.contactState(st, op) : 'na', c = CCOL[s] || CCOL.na;
         ledM.color.set(c); ledM.emissive.set(c); ledM.emissiveIntensity = s === 'na' ? .1 : .9;
         pane.rotation.set(0, 0, 0); pane.position.set(0, 0, 0);
         if (s === 'open') pane.rotation.y = -55 * RAD;
         else if (s === 'tilt') { pane.position.set(0, 0, 0); pane.rotation.x = 9 * RAD; }
       });
     } else {
-      const dm = op.door_mat === 'plastic' || op.door_mat === 'glass' ? op.door_mat : 'wood', Lw = Ln - .04, dh = Math.max(.1, z1 - z0 - .02), dth = .04;
-      const lc = op.leaf_color || (dm === 'plastic' ? '#f1f1ee' : dm === 'glass' ? '#d9dcdf' : DOOR);
-      const leafM = mat(`door:${dm}:${lc}`, () => std(lc, { roughness: dm === 'plastic' ? .32 : dm === 'glass' ? .3 : .62, metalness: dm === 'glass' ? .55 : 0 }));
+      const part = op._part, dm = ['plastic', 'glass', 'steel', 'alu'].includes(op.door_mat) ? op.door_mat : 'wood', Lw = Ln - (part ? .1 : .04), dh = Math.max(.1, z1 - z0 - (part ? .06 : .02)), dth = dm === 'alu' || /^entrance/.test(op.door_kind || '') ? .065 : dm === 'steel' ? .055 : .04;
+      const lc = op.leaf_color || (dm === 'plastic' ? '#f1f1ee' : dm === 'glass' ? '#d9dcdf' : dm === 'steel' ? '#9aa0a6' : dm === 'alu' ? '#3a3f45' : DOOR);
+      const leafM = mat(`door:${dm}:${lc}:${op._white ? 1 : 0}`, () => std(lc, { roughness: dm === 'plastic' ? .32 : dm === 'glass' ? .3 : dm === 'steel' ? .48 : dm === 'alu' ? .42 : .62, metalness: dm === 'glass' && !op._white ? .55 : dm === 'steel' ? .3 : dm === 'alu' ? .2 : 0 }));
       const fM = op.frame_color ? mat('frame:' + op.frame_color, () => std(op.frame_color, { roughness: .5 })) : frameM;
       const gt = op.glass_type || 'clear', glassM = mat('dglass:' + gt, () => new THREE.MeshPhysicalMaterial(gt === 'frosted' ? { color: '#f3f6f8', transparent: true, opacity: .8, roughness: .9 } : gt === 'tinted' ? { color: '#5f707c', transparent: true, opacity: .55, roughness: .1 } : { color: GLASS, transparent: true, opacity: .22, roughness: .05, depthWrite: false }));
       const panes = dm === 'glass' ? [{ x: 0, y: dh / 2, w: Lw - .1, h: dh - .12 }] : (op.panes || []);
-      const lz = y1 + .022 - dth / 2 + .002;   // Türblatt liegt auf der Zarge (Öffnungsseite) auf
-      const pivot = new THREE.Group(); pivot.position.set(-hl + .02, z0, lz); g.add(pivot);
+      const lz = part ? yc : y1 + .022 - dth / 2 + .002;   // Türblatt liegt auf der Zarge (Öffnungsseite) auf
+      const pivot = new THREE.Group(); pivot.position.set(-hl + (part ? .05 : .02), z0 + (part ? .01 : 0), lz); g.add(pivot);
       const shp = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(Lw, 0), new THREE.Vector2(Lw, dh), new THREE.Vector2(0, dh)]);
       const pp = panes.map(q => paneOf(q, Lw, dh)).filter(Boolean);
       pp.forEach(q => shp.holes.push(paneShape(q, THREE.Path)));
@@ -851,12 +848,45 @@ export class Twin3D {
       const hc = op.handle_color || '#c9ccd1', hM = mat('knob:' + hc, () => std(hc, { metalness: .8, roughness: .3 }));
       const hy = z0 > .05 || dh < 1.6 ? dh / 2 : 1.05;
       [[1, op.handle_open || 'lever'], [-1, op.handle_other || 'lever']].forEach(([sd, ty]) => this._handle(pivot, ty, sd, Lw, dth, hM, hy));
+      if (op.door_kind === 'fire') { const cl = new THREE.Mesh(new THREE.BoxGeometry(.24, .055, .05), hM); cl.position.set(.2, dh - .06, dth / 2 + .025); cl.castShadow = true; pivot.add(cl); }   // Türschließer
       // Zarge (bei erhöhter Tür auch unten)
+      if (part) {   // im Türelement: schlanker Rahmen in einer Ebene mit den Scheiben
+        const fb = (w, h, x, y) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, .08), fM); b.position.set(x, y, yc); b.castShadow = true; b.receiveShadow = true; g.add(b); };
+        fb(.05, z1 - z0, -hl + .025, (z0 + z1) / 2); fb(.05, z1 - z0, hl - .025, (z0 + z1) / 2); fb(Ln, .05, 0, z1 - .025);
+      } else {
       [[-hl + .01], [hl - .01]].forEach(([x]) => { const b = new THREE.Mesh(new THREE.BoxGeometry(.03, z1 - z0, th + .03), fM); b.position.set(x, (z0 + z1) / 2, yc); g.add(b); });
       if (z0 > .01) { const bt = new THREE.Mesh(new THREE.BoxGeometry(Ln + .02, .04, th + .03), fM); bt.position.set(0, z0 - .02, yc); g.add(bt); }
       const top = new THREE.Mesh(new THREE.BoxGeometry(Ln + .02, .04, th + .03), fM); top.position.set(0, z1 + .02, yc); g.add(top);
+      }
       this.dyn.push(st => { const s = op.entity ? G.contactState(st, op) : 'na'; pivot.rotation.y = s === 'open' ? -72 * RAD : s === 'tilt' ? -20 * RAD : 0; });
     }
+  }
+  // Tageslicht durch ein Fenster nach innen
+  _winLight(g, Ln, z0, z1, y0, y1, wz, os) {
+    if (Math.abs(y0 + y1) <= .001) return;
+    const wl = new THREE.SpotLight('#e4ecff', 0, 7.5, 64 * RAD, 1, 2); wl.position.set(0, (z0 + z1) / 2 + .25, wz + os * .8); wl.target.position.set(0, Math.max(0, z0 - .8), wz - os * 3.2);
+    wl.shadow.mapSize.set(512, 512); wl.shadow.bias = -.001; wl.shadow.normalBias = .02; wl.shadow.camera.near = .2; g.add(wl, wl.target);
+    this.winLights.push({ L: wl, a: clamp(Ln * (z1 - z0) / 1.6, .25, 2.2) });
+  }
+  // Mehrteiliges Fenster / Türelement: jedes Feld wird wie ein eigenes Fenster bzw. eine eigene Tür gebaut, Rahmen in einer Ebene
+  _fields(op, k, walls, H, F) {
+    const G = HG(), band = G.openingBand(op, walls), [y0, y1] = band, [z0, z1] = opRange(op, H), tl = num(op.top_light), top = tl > .05 ? Math.min(tl, Math.max(0, z1 - z0 - .3)) : 0, zt = z1 - top, rot = num(op.rotate) * RAD, win = op.type === 'window';
+    const at = x => ({ x: num(op.x) + x * Math.cos(rot), y: num(op.y) + x * Math.sin(rot), rotate: op.rotate, _part: true, _band: band });
+    const pane = (x, w, a, b, o = {}) => this._opening(Object.assign(at(x), { type: 'window', length: w, sill: a, height: b - a, win_pos: win ? op.win_pos : 'mid', no_sill_board: !win || op.no_sill_board || a > z0 + .01, frame_color: op.frame_color, _fixed: true }, o), k, walls, H);
+    const yc = (y0 + y1) / 2, th = Math.max(.04, y1 - y0), os = y0 + y1 < -.001 ? -1 : 1, fd = Math.min(th, .08), wz = win && op.win_pos === 'out' ? yc + os * (th / 2 - fd / 2) : win && op.win_pos === 'in' ? yc - os * (th / 2 - fd / 2) : yc;
+    const g = new THREE.Group(); g.position.set(num(op.x), 0, num(op.y)); g.rotation.y = -rot; g.userData.cutAll = true; this.root.add(g);
+    F.forEach(f => {
+      const cx = f.x0 + f.w / 2;
+      if (f.kind === 'door') {
+        const look = win ? { door_mat: 'glass', leaf_color: op.frame_color || FRAME, frame_color: op.frame_color, handle_other: 'none', _white: true } : { door_mat: op.door_mat, door_kind: op.door_kind, leaf_color: op.leaf_color, frame_color: op.frame_color, glass_type: op.glass_type, panes: op.panes, handle_open: op.handle_open, handle_other: op.handle_other, handle_color: op.handle_color };
+        this._opening(Object.assign(at(cx), look, { type: 'door', length: f.w, elev: z0, height: zt - z0, hinge: f.hinge, entity: f.entity, tilt: f.tilt, _band: win ? [wz - .04, wz + .04] : band }), k, walls, H); return;
+      }
+      const zs = clamp(Math.max(z0, f.sill), z0, zt - .2);
+      if (zs > z0 + .02) { const m = op.frame_color ? mat('frame:' + op.frame_color, () => std(op.frame_color, { roughness: .5 })) : mat('frame', () => std(FRAME, { roughness: .5 })), b = new THREE.Mesh(new THREE.BoxGeometry(f.w, zs - z0, fd), m); b.position.set(cx, (z0 + zs) / 2, wz); b.castShadow = true; b.receiveShadow = true; g.add(b); }
+      pane(cx, f.w, zs, zt, f.kind === 'sash' ? { _fixed: false, hinge: f.hinge, entity: f.entity, tilt: f.tilt } : {});
+    });
+    if (top) pane(0, op.length, zt, z1);
+    if (win) this._winLight(g, op.length, z0, z1, y0, y1, wz, os);
   }
   // Durchgang: Boden eines Raums läuft durch, Fußleiste in der Laibung oder Übergangsleiste
   _passage(op, walls) {

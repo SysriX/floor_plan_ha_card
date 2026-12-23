@@ -6,7 +6,7 @@
  * Alle Koordinaten in METERN (x nach rechts, y nach unten).
  */
 (() => {
-const VERSION = '2.39.0-beta.1';
+const VERSION = '2.40.0-beta.1';
 // Ablageort dieser Datei (für das nachgeladene 3D-Modul home-twin-3d.js + vendor/three.js daneben)
 const BASE = (() => {
   const dir = s => String(s).replace(/[?#].*$/, '').replace(/[^/]*$/, '');
@@ -536,6 +536,10 @@ const underSvg = (P, f, u) => {
 const tplLines = cv => {
   const g = cv.getContext('2d'), im = g.getImageData(0, 0, cv.width, cv.height), d = im.data;
   for (let i = 0; i < d.length; i += 4) { const l = .299 * d[i] + .587 * d[i + 1] + .114 * d[i + 2], a = Math.min(255, (255 - l) * 1.7) * (d[i + 3] / 255); d[i] = 230; d[i + 1] = 233; d[i + 2] = 238; d[i + 3] = a; }
+  // blasse Pläne (hellgraue Linien) kräftiger machen: die dunkelsten 0,1 % sollen gut sichtbar sein
+  const hist = new Uint32Array(256); for (let i = 3; i < d.length; i += 4) hist[d[i]]++;
+  let top = 255; for (let n = 0; top > 12; top--) { n += hist[top]; if (n > d.length / 4 * .001) break; }
+  if (top > 12 && top < 200) { const k = 230 / top; for (let i = 3; i < d.length; i += 4) d[i] = Math.min(255, Math.max(0, d[i] - 6) * k); }
   g.putImageData(im, 0, 0); return cv;
 };
 // dünne Linien beim Verkleinern erhalten: Linien um ~2 px verbreitern (Maximum-Filter über den Alphakanal)
@@ -720,7 +724,7 @@ const normPlan = p0 => {
       if (Array.isArray(r.edge_height)) { r.edge_height = r.points.map((_, j) => r.edge_height[j] == null || r.edge_height[j] === '' ? null : num(r.edge_height[j])); if (r.edge_height.every(v => v == null)) delete r.edge_height; } else delete r.edge_height;
       ['edge_style', 'edge_color'].forEach(k => { if (Array.isArray(r[k])) { r[k] = r.points.map((_, j) => r[k][j] || null); if (r[k].every(v => v == null)) delete r[k]; } else delete r[k]; }); });
     f.walls.forEach(w => { w.a = [num((w.a || [])[0]), num((w.a || [])[1])]; w.b = [num((w.b || [])[0]), num((w.b || [])[1])]; });
-    f.openings.forEach((o, k) => { fixY(o); o.type = ['door', 'passage'].includes(o.type) ? o.type : 'window'; o.id = o.id || ({ door: 'T', passage: 'D' }[o.type] || 'F') + (k + 1); o.length = num(o.length, o.type === 'window' ? 1.2 : .9); o.rotate = num(o.rotate); });
+    f.openings.forEach((o, k) => { fixY(o); o.type = ['door', 'passage'].includes(o.type) ? o.type : 'window'; o.id = o.id || ({ door: 'T', passage: 'D' }[o.type] || 'F') + (k + 1); o.length = num(o.length, o.type === 'window' ? 1.2 : .9); o.rotate = num(o.rotate); if (!Array.isArray(o.fields) || !o.fields.length || o.type === 'passage') delete o.fields; else o.fields = o.fields.filter(f => f && typeof f === 'object').map(f => Object.assign({}, f, { kind: FIELD_KINDS[f.kind] ? f.kind : 'glass' })); });
     f.devices.forEach((d, k) => { fixY(d); d.id = d.id || 'g' + (k + 1); d.type = d.type || autoType(d.entity); });
     f.furniture.forEach(m => { fixY(m); m.w = num(m.w, 1); m.h = num(m.h, 1); m.rotate = num(m.rotate); });
   });
@@ -801,7 +805,11 @@ const aqCol = s => {
   const [g, y] = u === 'ppm' ? [800, 1200] : u === 'ppb' ? [250, 500] : /g\/m/.test(u) ? [12, 35] : [50, 100];
   return v <= g ? '#3ddc84' : v <= y ? '#ffd166' : '#ff5a5a';
 };
+// Kontakte einer Öffnung: eigener Kontakt + Kontakte einzelner Felder (Flügel, Türen)
+const opCts = o => [o.entity ? { entity: o.entity, tilt: o.tilt } : null, ...(o.fields || []).filter(f => f.entity)].filter(Boolean);
+const opEnt = o => o.entity || ((o.fields || []).find(f => f.entity) || {}).entity;
 const contactState = (states, ct) => {
+  if (ct.fields && ct.fields.some(f => f.entity)) { const s = opCts(ct).map(c => contactState(states, { entity: c.entity, tilt: c.tilt })); return ['open', 'tilt', 'closed'].find(x => s.includes(x)) || 'na'; }
   const o = states[resolveEnt(states, ct.entity)], t = ct.tilt ? states[resolveEnt(states, ct.tilt)] : undefined;
   const on = s => sOk(s) && ['on', 'open', 'offen', 'true'].includes(String(s.state).toLowerCase());
   const tilted = s => sOk(s) && ['tilted', 'gekippt', 'tilt'].includes(String(s.state).toLowerCase());
@@ -823,7 +831,7 @@ const heaterDim = d => { const k = HEATERS[d.heater_kind] ? d.heater_kind : 'pan
 // Tür-Glasausschnitte: Vorlagen (x = von der Blattmitte, y = Mitte über Boden, alles in m)
 const HANDLES = { lever: 'Drücker (Klinke)', knob: 'Knauf (fest)', knob_turn: 'Drehknauf', pull: 'Stangengriff (ziehen)', shell: 'Griffmulde', none: 'kein Griff' };
 const RAIL_FILL = { none: 'nur Rahmen (Stäbe)', boards: 'beplankt – Bretter waagerecht', boards_v: 'beplankt – Bretter senkrecht', glass: 'Glasfüllung' };
-const DOOR_MATS = { wood: 'Holz', plastic: 'Kunststoff', glass: 'Ganzglas (mit schmalem Rahmen)' };
+const DOOR_MATS = { wood: 'Holz', plastic: 'Kunststoff', steel: 'Stahl', alu: 'Aluminium', glass: 'Ganzglas (mit schmalem Rahmen)' };
 const PANE_SHAPES = { rect: 'eckig', round: 'abgerundete Ecken', arch: 'oben rund (Bogen)', circle: 'rund / oval' };
 const GLASS_PRESETS = { mitte: ['mittig', [{ x: 0, y: 1.25, w: .4, h: .9 }]], oben: ['oben', [{ x: 0, y: 1.6, w: .55, h: .55 }]], zwei: ['2 übereinander', [{ x: 0, y: 1.6, w: .4, h: .5 }, { x: 0, y: .85, w: .4, h: .5 }]], drei: ['3 Streifen quer', [{ x: 0, y: 1.75, w: .5, h: .12 }, { x: 0, y: 1.5, w: .5, h: .12 }, { x: 0, y: 1.25, w: .5, h: .12 }]], streifen: ['Streifen senkrecht', [{ x: .22, y: 1.05, w: .1, h: 1.6 }]], bullauge: ['Bullauge', [{ x: 0, y: 1.5, w: .36, h: .36, shape: 'circle' }]], bogen: ['Bogen', [{ x: 0, y: 1.25, w: .45, h: 1, shape: 'arch' }]], rund: ['abgerundet', [{ x: 0, y: 1.25, w: .45, h: .95, shape: 'round', r: .08 }]] };
 const ocol = (op, s) => op && op.type === 'door' && s === 'open' ? [DOOR_OPEN, 'OFFEN'] : CCOL[s];
@@ -1009,7 +1017,53 @@ function furnSvg(m, k, edit) {
   return `<g ${edit ? `data-k="furn:${k}"` : ''} transform="translate(${m.x} ${m.y}) rotate(${m.rotate || 0}) translate(${-m.w / 2} ${-m.h / 2})" opacity="${m.opacity ?? 1}">${inner}${edit ? `<rect width="${m.w}" height="${m.h}" fill="transparent"/>` : ''}</g>`;
 }
 
-function openingSvg(op, st, walls, k, edit, sty = {}) {
+// Mehrteilige Fenster und Türelemente: Felder von links nach rechts (Blick von der Innenseite im Plan bei 0°), Breite leer = Rest gleichmäßig
+const FIELD_KINDS = { sash: 'Fensterflügel (öffnet)', glass: 'feste Glasscheibe', door: 'Tür' };
+const opFields = op => {
+  if (op.type === 'passage') return null;
+  let F = Array.isArray(op.fields) && op.fields.length ? op.fields : null;
+  if (!F) { if (num(op.top_light) <= .05) return null; F = [{ kind: op.type === 'door' ? 'door' : 'sash', hinge: op.hinge }]; }
+  const Ln = op.length, S = F.reduce((a, f) => a + Math.max(0, num(f.w)), 0), n = F.filter(f => !(num(f.w) > 0)).length, rest = n ? Math.max(.15 * n, Ln - S) : 0, q = Ln / ((S + rest) || 1);
+  let mi = F.findIndex(f => f.kind === 'door'); if (mi < 0) mi = F.findIndex(f => f.kind === 'sash');
+  let x = -Ln / 2;   // Kontakt des Elements gehört zur ersten Tür, sonst zum ersten Flügel – außer das Feld hat einen eigenen
+  return F.map((f, i) => { const w = (num(f.w) > 0 ? num(f.w) : rest / n) * q, own = f.kind !== 'glass' && f.entity, e = own ? f : i === mi ? op : {}, r = { i, kind: f.kind, hinge: f.hinge === 'right' ? 'right' : 'left', sill: num(f.sill), x0: x, w, entity: e.entity, tilt: e.tilt }; x += w; return r; });
+};
+const FIELD_PRESETS = {
+  window: { one: ['1-flügelig', null], two: ['2-flügelig', [{ kind: 'sash' }, { kind: 'sash', hinge: 'right' }]], three: ['3-flügelig', [{ kind: 'sash' }, { kind: 'glass' }, { kind: 'sash', hinge: 'right' }]],
+    door_glass: ['Tür + Scheibe', [{ kind: 'door', w: .9 }, { kind: 'glass' }]], glass_door_glass: ['Scheibe + Tür + Scheibe', [{ kind: 'glass' }, { kind: 'door', w: .9 }, { kind: 'glass' }]], doors3: ['Scheibe + 3 Türen + Scheibe', [{ kind: 'glass' }, { kind: 'door', w: .9 }, { kind: 'door', w: .9 }, { kind: 'door', w: .9, hinge: 'right' }, { kind: 'glass' }]] },
+  door: { one: ['nur Tür', null], side_left: ['Fenster links', [{ kind: 'glass', w: .4 }, { kind: 'door' }]], side_right: ['Fenster rechts', [{ kind: 'door' }, { kind: 'glass', w: .4 }]], both: ['Fenster beidseitig', [{ kind: 'glass', w: .4 }, { kind: 'door' }, { kind: 'glass', w: .4 }]], double: ['Doppeltür', [{ kind: 'door' }, { kind: 'door', hinge: 'right' }]], double_both: ['Doppeltür + Fenster', [{ kind: 'glass', w: .4 }, { kind: 'door' }, { kind: 'door', hinge: 'right' }, { kind: 'glass', w: .4 }]] }
+};
+// Türtypen: setzen Material, Farben, Griffe und Glas in einem Schritt, danach alles einzeln änderbar
+const DOOR_KINDS = {
+  interior: ['Innentür (Holz)', {}],
+  interior_white: ['Innentür (weiß)', { leaf_color: '#efefec' }],
+  entrance: ['Haustür / Außentür (Alu)', { door_mat: 'alu', leaf_color: '#3a3f45', frame_color: '#3a3f45', handle_other: 'pull', glass_type: 'frosted', panes: [{ x: 0, y: 1.2, w: .18, h: 1.5 }] }],
+  entrance_wood: ['Haustür (Holz)', { leaf_color: '#6b4529', frame_color: '#6b4529', handle_other: 'knob', glass_type: 'frosted', panes: [{ x: 0, y: 1.6, w: .5, h: .5 }] }],
+  steel: ['Stahltür', { door_mat: 'steel', leaf_color: '#9aa0a6', frame_color: '#7d8288' }],
+  fire: ['Brandschutztür (mit Türschließer)', { door_mat: 'steel', leaf_color: '#c9ccce', frame_color: '#b4b8bb' }],
+  patio: ['Terrassen- / Balkontür (Glas)', { door_mat: 'glass', leaf_color: '#f1f1ee', frame_color: '#f1f1ee', handle_other: 'none' }]
+};
+const DOOR_KIND_KEYS = ['door_mat', 'leaf_color', 'frame_color', 'handle_open', 'handle_other', 'handle_color', 'glass_type', 'panes'];
+function fieldsSvg(op, F, states, y0, y1, edit) {
+  const hl = op.length / 2, yc = (y0 + y1) / 2; let g = `<rect x="${-hl}" y="${y0}" width="${op.length}" height="${y1 - y0}" fill="#121418"/>`;
+  const line = (x1, yy1, x2, yy2, col) => `<line x1="${r2(x1)}" y1="${yy1.toFixed(3)}" x2="${r2(x2)}" y2="${yy2.toFixed(3)}" stroke="${col}" stroke-opacity=".28" stroke-width=".16" stroke-linecap="round"/><line x1="${r2(x1)}" y1="${yy1.toFixed(3)}" x2="${r2(x2)}" y2="${yy2.toFixed(3)}" stroke="${col}" stroke-width=".045" stroke-linecap="round"/>`;
+  g += `<path d="M${-hl} ${y0}H${hl}M${-hl} ${y1}H${hl}" stroke="#8fc9ff" stroke-opacity=".3" stroke-width=".02"/>`;
+  F.forEach(f => {
+    const a = f.x0 + .035, b = f.x0 + f.w - .035, w = b - a, L0 = f.hinge !== 'right', hx = L0 ? a : b, sg = L0 ? 1 : -1;
+    if (f.kind === 'glass') { g += `<rect x="${r2(a)}" y="${(yc - .025).toFixed(3)}" width="${r2(w)}" height=".05" fill="#8fc9ff" fill-opacity=".25" stroke="#8fc9ff" stroke-width=".015"/>`; }
+    else {
+      const s = f.entity ? contactState(states, { entity: f.entity, tilt: f.tilt }) : 'na', [col] = ocol({ type: f.kind === 'door' ? 'door' : 'window' }, s), d = f.kind === 'door', yy = d ? y1 : yc, an = (s === 'open' ? (d ? 24 : 55) : s === 'tilt' && d ? 24 : 0) * Math.PI / 180, ex = hx + sg * w * Math.cos(an), ey = (an ? y1 : yy) + w * Math.sin(an);
+      if (d && an) g += `<path d="M${r2(hx)} ${y1}L${r2(hx + sg * w)} ${y1}L${r2(ex)} ${ey.toFixed(3)}Z" fill="${col}" fill-opacity=".22"/>`;
+      g += line(hx, an ? y1 : yy, ex, ey, col);
+      if (s === 'tilt') g += `<path d="M${r2(a)} ${y1} L${r2((a + b) / 2)} ${(y1 + w * .22).toFixed(3)} L${r2(b)} ${y1}" fill="${col}" fill-opacity=".16" stroke="${col}" stroke-width=".02"/>`;
+    }
+    if (f.i) g += `<line x1="${r2(f.x0)}" y1="${y0}" x2="${r2(f.x0)}" y2="${y1}" stroke="#aeb4bd" stroke-width=".05"/>`;
+    if (edit && F.length > 1) g += `<text x="${r2(f.x0 + f.w / 2)}" y="${(y1 + .2).toFixed(3)}" font-size=".16" text-anchor="middle" fill="#8c919a" font-family="Rajdhani,sans-serif">${f.i + 1}</text>`;
+  });
+  return g;
+}
+
+function openingSvg(op, st, walls, k, edit, sty = {}, states = {}) {
   const [col] = ocol(op, st), Ln = op.length, hl = Ln / 2, [y0, y1] = openingBand(op, walls), yc = (y0 + y1) / 2, sw = .045;
   if (op.type === 'passage') {
     // Durchgang: Wand ausgespart, Laibungen an beiden Seiten, Schwelle angedeutet
@@ -1019,6 +1073,8 @@ function openingSvg(op, st, walls, k, edit, sty = {}) {
     g += `<line x1="${-hl}" y1="${y0}" x2="${hl}" y2="${y0}" stroke="${jc}" stroke-opacity=".5" stroke-width=".012" stroke-dasharray=".05 .04"/><line x1="${-hl}" y1="${y1}" x2="${hl}" y2="${y1}" stroke="${jc}" stroke-opacity=".5" stroke-width=".012" stroke-dasharray=".05 .04"/>`;
     return `<g ${edit ? `data-k="op:${k}"` : ''} transform="translate(${op.x} ${op.y}) rotate(${op.rotate || 0})">${g}${edit ? `<rect x="${-hl}" y="${Math.min(y0, -.2)}" width="${Ln}" height="${Math.max(y1, .2) - Math.min(y0, -.2)}" fill="transparent"/>` : ''}</g>`;
   }
+  const F = opFields(op);
+  if (F && F.length > 1) return `<g ${edit ? `data-k="op:${k}"` : ''} transform="translate(${op.x} ${op.y}) rotate(${op.rotate || 0})">${fieldsSvg(op, F, states, y0, y1, edit)}${edit ? `<rect x="${-hl}" y="${Math.min(y0, -.2)}" width="${Ln}" height="${Math.max(y1, .2) - Math.min(y0, -.2) + .1}" fill="transparent"/>` : ''}</g>`;
   const under = (x1, yy1, x2, yy2) => `<line x1="${x1}" y1="${yy1}" x2="${x2}" y2="${yy2}" stroke="${col}" stroke-opacity=".28" stroke-width=".16" stroke-linecap="round"/><line x1="${x1}" y1="${yy1}" x2="${x2}" y2="${yy2}" stroke="${col}" stroke-width="${sw}" stroke-linecap="round"/>`;
   let g = `<rect x="${-hl}" y="${y0}" width="${Ln}" height="${y1 - y0}" fill="#121418"/>`;
   const wedge = `<path d="M${-hl} ${y1} L0 ${y1 + Ln * .22} L${hl} ${y1}" fill="${col}" fill-opacity=".16" stroke="${col}" stroke-width=".02"/>`;
@@ -1219,7 +1275,7 @@ function floorSvg(plan, fl, hass, u, edit, cfg = null, bx = null) {
     let spill = '', sd = '';
     if (deep) fl.openings.forEach((op, k) => {
       if (op.type === 'window') return;
-      const st = op.type === 'passage' ? 'open' : op.entity ? contactState(states, op) : 'na'; if (st !== 'open' && st !== 'tilt') return;
+      const st = op.type === 'passage' ? 'open' : opEnt(op) ? contactState(states, op) : 'na'; if (st !== 'open' && st !== 'tilt') return;
       const rs = opRooms(fl, op); if (rs.length < 2) return;
       rs.forEach((A, ai) => { const L0 = litRoom.get(roomGrp(A)), B = rs[1 - ai]; if (!L0 || litRoom.has(roomGrp(B))) return;
         const bi = fl.rooms.indexOf(B), id = `${u}sp${k}_${ai}`, R0 = (st === 'tilt' ? 1 : 1.9) * (.5 + .5 * L0.k);
@@ -1255,7 +1311,7 @@ function floorSvg(plan, fl, hass, u, edit, cfg = null, bx = null) {
     // Puls: offen/gekippt bei Alarm scharf (rot) oder Heizung im Raum (orange)
     const pz = fx && fx.pulse.get(k);
     if (pz) { const pc = pz === 'alarm' ? '#ff3b3b' : '#ff8a3d', hl = op.length / 2 + .3; s += `<g transform="translate(${op.x} ${op.y}) rotate(${op.rotate || 0})" pointer-events="none"><rect x="${-hl}" y="-.45" width="${hl * 2}" height=".9" rx=".45" fill="${pc}" stroke="${pc}" stroke-width=".03"><animate attributeName="fill-opacity" values=".75;.1;.75" dur="${pz === 'alarm' ? '.9s' : '1.6s'}" repeatCount="indefinite"/><animate attributeName="stroke-opacity" values="1;.2;1" dur="${pz === 'alarm' ? '.9s' : '1.6s'}" repeatCount="indefinite"/></rect></g>`; }
-    s += openingSvg(op, op.entity ? contactState(states, op) : 'na', walls, k, edit, plan.style || {});
+    s += openingSvg(op, opEnt(op) ? contactState(states, op) : 'na', walls, k, edit, plan.style || {}, states);
   });
   // Vorlage (Hintergrundplan) halbtransparent obenauf: in der Anzeige nur wenn ausdrücklich gewünscht; im Editor eigene Ebene (_editRender)
   if (!edit && fl.template && fl.template.show_view && !(cfg && (cfg.vorlage === false || cfg.template === false))) s += tplSvg(fl.template, u);
@@ -1554,7 +1610,8 @@ class HausGrundriss extends HTMLElement {
     if (win) { const e = [].concat(c.ebenen ?? c.layers ?? []); this._lay = Object.fromEntries(Object.keys(LAYERS).map(k => [k, e.includes(k)])); this._reC = null; }
     else this._lay = null;
     // Master-Karte: plan: aus der Konfiguration nur, solange home_twin nicht liefert (danach nur noch Rückfall)
-    if (c.plan) { this._master = true; if (!(this._edit && this._dirty) && !(this._src && this._src.mode === 'twin')) this._plan = normPlan(c.plan); }
+    // Im Editor nie den Plan unter den Händen austauschen (sonst gehen laufende Arbeiten wie das Laden einer Vorlage verloren) – erst beim Verlassen übernehmen
+    if (c.plan) { this._master = true; if (!(this._src && this._src.mode === 'twin')) { if (this._edit) this._planNew = c.plan; else this._plan = normPlan(c.plan); } }
     else this._master = false;
     if (c.height) this.style.height = c.height; else if (this._hset) this.style.height = '';
     this._hset = !!c.height;
@@ -1714,8 +1771,8 @@ class HausGrundriss extends HTMLElement {
   _watch() {
     const fl = this._fl(); if (!fl) return [];
     const ids = [], c = this._cfg;
-    if (this._multi()) { this._floors().forEach(f => f.openings.forEach(o => ids.push(o.entity, o.tilt))); return ids.concat(c.alarm_entity).filter(Boolean); }
-    fl.openings.forEach(o => ids.push(o.entity, o.tilt)); fl.devices.forEach(d => { ids.push(d.entity, d.humidity); (d.spots || []).forEach(q => ids.push(q.entity)); if (d.type === 'pc') ids.push(...pcSrc(d), d.power_entity, d.user, d.cpu, d.ram, d.gpu, d.temp); });
+    if (this._multi()) { this._floors().forEach(f => f.openings.forEach(o => { ids.push(o.entity, o.tilt); opCts(o).forEach(q => ids.push(q.entity, q.tilt)); })); return ids.concat(c.alarm_entity).filter(Boolean); }
+    fl.openings.forEach(o => { ids.push(o.entity, o.tilt); opCts(o).forEach(q => ids.push(q.entity, q.tilt)); }); fl.devices.forEach(d => { ids.push(d.entity, d.humidity); (d.spots || []).forEach(q => ids.push(q.entity)); if (d.type === 'pc') ids.push(...pcSrc(d), d.power_entity, d.user, d.cpu, d.ram, d.gpu, d.temp); });
     fl.rooms.forEach(r => ids.push(r.temperature, r.humidity, r.air_quality, r.climate));
     if (this._is3d() || isReal(this._plan, c)) ids.push('sun.sun', weatherEnt(this._hass && this._hass.states, c));
     if (c._win) { ids.push(c.alarm_entity); const re = this._roomEnts(fl); Object.values(re).forEach(e => ids.push(...e.licht, ...e.bewegung)); }
@@ -1751,7 +1808,7 @@ class HausGrundriss extends HTMLElement {
     const lay = this._lay, heat = new Set(), armed = armedSt(c, st[c.alarm_entity]), pulse = new Map(), light = new Set(), motion = new Set();
     fl.devices.forEach(d => { if (d.type === 'climate' && heatingOn(st[d.entity])) { const r = roomAt(fl, [num(d.x), num(d.y)]); if (r) heat.add(r.id); } });
     fl.openings.forEach((o, k) => {
-      if (!o.entity) return;
+      if (!opEnt(o)) return;
       const s = contactState(st, o); if (s !== 'open' && s !== 'tilt') return;
       if (armed) pulse.set(k, 'alarm');
       else if (o.type !== 'door' && (c.puls_heizung ?? c.heat_pulse) !== false && opRooms(fl, o).some(r => heat.has(r.id))) pulse.set(k, 'heat');
@@ -1764,7 +1821,7 @@ class HausGrundriss extends HTMLElement {
     const sum = this.shadowRoot.getElementById('sum'); if (!sum) return;
     const c = this._cfg, armed = c._win && armedSt(c, st[c.alarm_entity]);
     let open = 0, openW = 0, tilt = 0, n = 0;
-    floors.forEach(fl => fl.openings.forEach(o => { if (!o.entity) return; n++; const s = contactState(st, o); if (s === 'open') { open++; if (o.type !== 'door') openW++; } if (s === 'tilt') tilt++; }));
+    floors.forEach(fl => fl.openings.forEach(o => { if (!opEnt(o)) return; n++; const s = contactState(st, o); if (s === 'open') { open++; if (o.type !== 'door') openW++; } if (s === 'tilt') tilt++; }));
     const col = openW ? '#ff5a5a' : tilt ? '#ffb347' : open ? DOOR_OPEN : '#3ddc84';
     sum.textContent = (armed ? 'ALARM SCHARF · ' : '') + (!n ? `${floors.reduce((a, f) => a + f.rooms.filter(r => !r.part_of).length, 0)} RÄUME` : open || tilt ? [open ? `${open} OFFEN` : '', tilt ? `${tilt} KIPP` : ''].filter(Boolean).join(' · ') : 'ALLES ZU');
     sum.style.color = n ? col : '#c9ccd2';
@@ -1898,7 +1955,7 @@ class HausGrundriss extends HTMLElement {
       clearInterval(this._opT); this._opT = setInterval(() => this._opOpen ? this._opInfo(this._opOpen) : clearInterval(this._opT), 30000);
     }
     const st = (this._hass && this._hass.states) || {}, c = this._cfg, s = contactState(st, o), [col, txt] = ocol(o, s);
-    const me = st[resolveEnt(st, o.entity)], te = o.tilt ? st[resolveEnt(st, o.tilt)] : null;
+    const ct = opCts(o).find(q => contactState(st, { entity: q.entity, tilt: q.tilt }) === s) || o, me = st[resolveEnt(st, ct.entity)], te = ct.tilt ? st[resolveEnt(st, ct.tilt)] : null;
     const src = s === 'tilt' && te && isOn(te) ? te : me, nm = o.name || (me && me.attributes.friendly_name) || o.id;
     const rooms = opRooms(fl, o).map(r => r.name || r.id).join(' ↔ ');
     const fx = this._fx(fl, st) || { pulse: new Map() }, pz = fx.pulse.get(ref.i);
@@ -1927,7 +1984,7 @@ class HausGrundriss extends HTMLElement {
       <span class="sp"></span><span class="lcd" id="sum">--</span>
       ${c._win ? [].concat(c.ebenen_schalter ?? c.layer_buttons ?? ['licht', 'bewegung', 'heizung', 'ble']).filter(k => k && LAYERS[k]).map(k => `<button class="btn ly ${this._lay[k] ? 'on' : ''}" data-ly="${k}">${LAYERS[k]}</button>`).join('') : ''}
       <button class="btn ${labels ? 'on' : ''}" data-a="labels">Namen</button>
-      ${(c.knopf_kuerzel ?? c.ids_button) !== false && this._plan && this._plan.floors.some(f => f.openings.some(o => o.entity)) ? (() => { const iv = this._ids ?? c.ids ?? ((P.style || {}).ids === false ? false : undefined), on = (labels && iv !== false) || iv === true; return `<button class="btn ${on ? 'on' : ''}" data-a="ids" title="Kürzel der Fenster und Türen (T1, F1 …) ein-/ausblenden">T1·F1</button>`; })() : ''}
+      ${(c.knopf_kuerzel ?? c.ids_button) !== false && this._plan && this._plan.floors.some(f => f.openings.some(o => opEnt(o))) ? (() => { const iv = this._ids ?? c.ids ?? ((P.style || {}).ids === false ? false : undefined), on = (labels && iv !== false) || iv === true; return `<button class="btn ${on ? 'on' : ''}" data-a="ids" title="Kürzel der Fenster und Türen (T1, F1 …) ein-/ausblenden">T1·F1</button>`; })() : ''}
       ${(c.knopf_raeume ?? c.rooms_button) !== false ? `<button class="btn ${this._rnOn(labels) ? 'on' : ''}" data-a="rnames" title="Raumnamen ein-/ausblenden">Räume</button>` : ''}
       ${unitOwn(P, c) && !(c.einheiten ?? c.units_show) && (c.knopf_einheiten ?? c.units_button) !== false ? (() => { const m = this._unitMode(); return `<button class="btn ${m !== 'an' ? 'on' : ''}" data-a="units" title="Fremde Wohneinheiten: ${m === 'glas' ? 'als Glasumriss' : m === 'aus' ? 'ausgeblendet' : 'normal'} (tippen zum Wechseln)">🏘 ${m === 'glas' ? 'Glas' : m === 'aus' ? 'Aus' : 'An'}</button>`; })() : ''}
       ${!this._multi() && (c.knopf3d ?? c.button_3d) !== false ? `<button class="btn ${this._is3d() ? 'on' : ''}" data-a="dim" title="Zwischen Grundriss (2D) und 3D-Ansicht wechseln">${this._is3d() ? '3D' : '2D'}</button>` : ''}
@@ -1979,7 +2036,7 @@ class HausGrundriss extends HTMLElement {
     }
     if (this._kids && this._plan) {
       const fs = this._floors(); this._sumFill(fs, st0);
-      fs.forEach(f => { const el = [...root.querySelectorAll('[data-fs]')].find(x => x.dataset.fs === f.id); if (!el) return; let o = 0, w = 0, t = 0; f.openings.forEach(op => { if (!op.entity) return; const s = contactState(st0, op); if (s === 'open') { o++; if (op.type !== 'door') w++; } if (s === 'tilt') t++; }); el.textContent = o || t ? [o ? `${o} offen` : '', t ? `${t} kipp` : ''].filter(Boolean).join(' · ') : ''; el.style.color = w ? '#ff5a5a' : t ? '#ffb347' : DOOR_OPEN; });
+      fs.forEach(f => { const el = [...root.querySelectorAll('[data-fs]')].find(x => x.dataset.fs === f.id); if (!el) return; let o = 0, w = 0, t = 0; f.openings.forEach(op => { if (!opEnt(op)) return; const s = contactState(st0, op); if (s === 'open') { o++; if (op.type !== 'door') w++; } if (s === 'tilt') t++; }); el.textContent = o || t ? [o ? `${o} offen` : '', t ? `${t} kipp` : ''].filter(Boolean).join(' · ') : ''; el.style.color = w ? '#ff5a5a' : t ? '#ffb347' : DOOR_OPEN; });
       return;
     }
     if (this._is3d() && this._plan && root.getElementById('v3')) {
@@ -2115,14 +2172,14 @@ class HausGrundriss extends HTMLElement {
     });
     const idv = this._ids ?? this._cfg.ids ?? (sty.ids === false ? false : undefined), showId = (labels && idv !== false) || idv === true;
     fl.openings.forEach((o, oi) => {
-      if (!o.entity && !ed) return;
+      if (!opEnt(o) && !ed) return;
       if (!ed && !g.inside(o.x, o.y)) return;
       if (vr && !opRooms(fl, o).some(r => roomGrp(r) === vr)) return;
-      const s = o.entity ? contactState(st, o) : 'na', [col] = ocol(o, s), tc = o.label_color ? `color:${o.label_color};` : '';
+      const s = opEnt(o) ? contactState(st, o) : 'na', [col] = ocol(o, s), tc = o.label_color ? `color:${o.label_color};` : '';
       const off = o.label_dx != null, pos = off ? g.pos(o.x + num(o.label_dx), o.y + num(o.label_dy)) : g.pos(o.x, o.y);
       const tr = off ? 'translate(-50%,-50%)' : `translate(-50%,-50%) translate(${(-Math.sin(o.rotate * Math.PI / 180 + g.rot * Math.PI / 180) * 1.7).toFixed(2)}em,${(Math.cos(o.rotate * Math.PI / 180 + g.rot * Math.PI / 180) * 1.7).toFixed(2)}em)`;
       if (ed) { h += `<div class="oid drag${S.t === 'op' && S.i === oi ? ' on' : ''}" data-k="lbl:op:${oi}" style="${pos};--c:${col};--g:${col}66;${tc}transform:${tr}">${esc(o.id)}</div>`; return; }
-      const act = info ? `info:${fl.id}/${oi}` : `more:${esc(resolveEnt(st, o.entity))}`, pz = fx && fx.pulse.has(oi) ? ' pz' : '';
+      const act = info ? `info:${fl.id}/${oi}` : `more:${esc(resolveEnt(st, opEnt(o)))}`, pz = fx && fx.pulse.has(oi) ? ' pz' : '';
       if (showId) h += `<div class="oid ${s}${pz}${o.type === 'door' ? ' door' : ''}" data-act="${act}" style="${pos};--c:${col};--g:${col}66;${tc}transform:${tr}">${esc(o.id)}</div>`;
       if (!showId || info) h += `<div class="oph" data-act="${act}" style="${g.pos(o.x, o.y)}"></div>`;
     });
@@ -2154,9 +2211,9 @@ class HausGrundriss extends HTMLElement {
     const add = (r, row) => { const k = r ? r.id : '_'; if (!groups.has(k)) groups.set(k, { r, rows: [] }); groups.get(k).rows.push(row); };
     fl.rooms.forEach(r => { if (!r.part_of && !groups.has(r.id)) groups.set(r.id, { r, rows: [] }); });
     fl.openings.forEach(o => {
-      if (!o.entity) return;
-      const s = contactState(st, o), [col, txt] = ocol(o, s), f = st[resolveEnt(st, o.entity)];
-      add(roomName(o.x + -Math.sin(o.rotate * Math.PI / 180) * .3, o.y + Math.cos(o.rotate * Math.PI / 180) * .3), `<div class="r" data-act="more:${esc(resolveEnt(st, o.entity))}" style="--c:${col}"><span class="led"></span><span class="n">${esc(o.id)} ${esc(o.name || (f && f.attributes.friendly_name) || '')}</span><b>${txt}</b></div>`);
+      if (!opEnt(o)) return;
+      const s = contactState(st, o), [col, txt] = ocol(o, s), f = st[resolveEnt(st, opEnt(o))];
+      add(roomName(o.x + -Math.sin(o.rotate * Math.PI / 180) * .3, o.y + Math.cos(o.rotate * Math.PI / 180) * .3), `<div class="r" data-act="more:${esc(resolveEnt(st, opEnt(o)))}" style="--c:${col}"><span class="led"></span><span class="n">${esc(o.id)} ${esc(o.name || (f && f.attributes.friendly_name) || '')}</span><b>${txt}</b></div>`);
     });
     fl.devices.forEach(d => {
       (d.spots || []).forEach((q, k) => { if (!q.entity) return; const ss = st[q.entity], on = isOn(ss), b = ss && ss.attributes && ss.attributes.brightness; add(roomName(num(q.x), num(q.y)), `<div class="r" data-act="more:${esc(q.entity)}" style="--c:${on ? lightCol(ss) : '#979ca5'}"><span class="led"></span><span class="n">${esc((ss && ss.attributes.friendly_name) || `Spot ${k + 1}`)}</span><b>${!sOk(ss) ? '--' : on ? (b != null ? Math.round(b / 2.55) + '%' : 'AN') : 'AUS'}</b></div>`); });
@@ -2377,7 +2434,9 @@ class HausGrundriss extends HTMLElement {
     if (this._dirty && !confirm('Ungespeicherte Änderungen verwerfen?')) return;
     const src = this._src;
     if (src && src.mode === 'twin' && src.plan) this._plan = src.plan;  // neuester Stand aus der DB
+    else if (this._planNew) this._plan = normPlan(this._planNew);
     else if (this._dirty) this._plan = normPlan(JSON.parse(this._hist[0]));
+    this._planNew = null;
     this._edit = false; this._keyOff && this._keyOff(); this._render(true);
   }
   _edStatus() {
@@ -2960,6 +3019,27 @@ class HausGrundriss extends HTMLElement {
     if (a === 'flip') { const o = this._obj(); o.rotate = deg(o.rotate + 180); this._commit(); this._editRender(); return; }
     if (a === 'vprev' || a === 'vnext') { const s = this._sel, n = fl.rooms[s.i].points.length; s.j = (s.j + (a === 'vnext' ? 1 : n - 1)) % n; this._editRender(); this._side(); return; }
     if (a === 'vdel') return this._delVtx();
+    if (a && a.startsWith('dk:')) { const o = this._obj(), k = a.slice(3); if (!o) return; DOOR_KIND_KEYS.forEach(x => delete o[x]); Object.assign(o, clone(DOOR_KINDS[k][1]), { door_kind: k }); this._commit(); this._editRender(); this._side(); return; }
+    if (a && /^f(p|add|del|up|dn):/.test(a)) {
+      const o = this._obj(); if (!o) return; const [c, v] = a.split(':'), F0 = opFields(o) || [], door = o.type === 'door', main = (F0.find(f => f.kind === 'door') || {}).w || o.length;
+      if (c === 'fp') {
+        const pr = FIELD_PRESETS[door ? 'door' : 'window'][v][1], kept = (o.fields || []).filter(f => f.kind !== 'glass' && f.entity);
+        if (!pr) { delete o.fields; if (door) o.length = r2(main); }
+        else {
+          o.fields = clone(pr); if (door) o.fields.forEach(f => { if (f.kind === 'door') f.w = r2(main); });
+          o.fields.filter(f => f.kind !== 'glass').forEach((f, i) => { if (kept[i]) { f.entity = kept[i].entity; if (kept[i].tilt) f.tilt = kept[i].tilt; } });   // Kontakte behalten
+          const need = o.fields.reduce((s, f) => s + (num(f.w) || .7), 0); if (door || o.length < need) o.length = r2(need);
+          if (!door && o.fields.some(f => f.kind === 'door')) { o.sill = 0; o.height = Math.max(2.1, num(o.height, 1.3)); }
+        }
+      } else if (c === 'fadd') {
+        if (!o.fields) o.fields = [{ kind: door ? 'door' : 'sash', w: r2(o.length), ...(o.hinge === 'right' ? { hinge: 'right' } : {}) }];
+        const w = v === 'door' ? .9 : door ? .4 : .7; o.fields = o.fields.map((f, i) => Object.assign({}, f, { w: num(f.w) > 0 ? f.w : r2((F0[i] || {}).w || w) })); o.fields.push({ kind: v, w }); o.length = r2(o.length + w);
+        if (!door && v === 'door') { o.sill = 0; o.height = Math.max(2.1, num(o.height, 1.3)); }
+      } else { const k = +v, F = o.fields; if (!F) return;
+        if (c === 'fdel') { o.length = r2(Math.max(.2, o.length - (F0[k] || {}).w)); F.splice(k, 1); if (!F.length) delete o.fields; }
+        else { const to = k + (c === 'fup' ? -1 : 1); if (to < 0 || to >= F.length) return; F.splice(to, 0, F.splice(k, 1)[0]); } }
+      this._commit(); this._editRender(); this._side(); return;
+    }
     if (a && (a.startsWith('gp:') || a.startsWith('gdel:') || a === 'gadd')) {
       const o = this._obj(); if (!o) return;
       if (a === 'gp:ohne') delete o.panes;
@@ -2980,7 +3060,7 @@ class HausGrundriss extends HTMLElement {
     if (a === 'eopen') return this._setEdgeT(0);
     if (a === 'eprev' || a === 'enext') { const s = this._sel, n = fl.rooms[s.i].points.length; s.j = (s.j + (a === 'enext' ? 1 : n - 1)) % n; this._editRender(); this._side(); return; }
     if (a === 'hinge') { const o = this._obj(); o.hinge = o.hinge === 'right' ? 'left' : 'right'; this._commit(); this._editRender(); this._side(); return; }
-    if (a === 'addfl') { const n = P.floors.length + 1; const id = 'etage' + n; P.floors.push({ id, name: 'Etage ' + n, level: Math.max(...P.floors.map(f => f.level)) + 1, rooms: [], walls: [], openings: [], devices: [], furniture: [], areas: [] }); this._floor = id; this._sel = null; this._commit(); this._vbOk = false; this._editBuild(); return; }
+    if (a === 'addfl') { let n = P.floors.length + 1; while (P.floors.some(f => f.id === 'etage' + n)) n++; const id = 'etage' + n; P.floors.push({ id, name: 'Etage ' + n, level: Math.max(...P.floors.map(f => f.level)) + 1, rooms: [], walls: [], openings: [], devices: [], furniture: [], areas: [] }); this._floor = id; this._sel = null; this._commit(); this._vbOk = false; this._editBuild(); return; }
     if (a === 'delfl') { if (P.floors.length < 2) return alert('Die letzte Etage kann nicht gelöscht werden.'); if (!confirm(`Etage „${fl.name}“ mit allem Inhalt löschen?`)) return; P.floors.splice(P.floors.indexOf(fl), 1); P.views = P.views.filter(v => v.floor !== fl.id); this._floor = P.floors[0].id; this._commit(); this._vbOk = false; this._editBuild(); return; }
     if (a === 'yaml') return this._yaml();
     if (a === 'preview') return this._preview();
@@ -3020,6 +3100,14 @@ class HausGrundriss extends HTMLElement {
     if (t.dataset.uf) {
       const k = t.dataset.uf; if (k === 'ref') { if (t.value) UNDER.ref[fl.id] = t.value; else delete UNDER.ref[fl.id]; } else if (k === 'opacity') UNDER.opacity = clamp(num(t.value, 45) / 100, .05, 1); else UNDER[k] = t.checked;
       underSave(); this._editBuild(); return;
+    }
+    if (t.dataset.fd) {
+      const o = this._obj(), [f, k] = t.dataset.fd.split(':'), q = o && o.fields && o.fields[+k]; if (!q) return; const v = String(t.value).trim();
+      if (f === 'kind') { q.kind = v; if (v === 'glass') { delete q.entity; delete q.tilt; } if (v === 'door') delete q.sill; }
+      else if (f === 'hinge') { if (v === 'right') q.hinge = v; else delete q.hinge; }
+      else if (v === '') delete q[f];
+      else q[f] = f === 'w' || f === 'sill' ? Math.max(0, num(v.replace(',', '.'))) : resolveEnt((this._hass || {}).states, v);
+      this._commit(); this._editRender(); this._side(); return;
     }
     if (t.dataset.gp) {
       const o = this._obj(), [f, k] = t.dataset.gp.split(':'), q = o && o.panes && o.panes[+k]; if (!q) return;
@@ -3069,7 +3157,7 @@ class HausGrundriss extends HTMLElement {
       const k = t.dataset.f; let v = t.type === 'checkbox' ? t.checked : t.value;
       if (k === 'points') { const pts = String(v).split(/\n/).map(l => l.trim().split(/[\s;,]+/).map(Number)).filter(p => p.length >= 2 && p.every(Number.isFinite)).map(p => [r2(p[0]), r2(p[1])]); if (pts.length >= (o.line ? 2 : 3)) { if (pts.length !== o.points.length) EDGE_ARRS.forEach(k => delete o[k]); o.points = pts; } }
       else if (k === 'ax' || k === 'ay' || k === 'bx' || k === 'by') o[k[0]][k[1] === 'x' ? 0 : 1] = num(v);
-      else if (['x', 'y', 'w', 'h', 'length', 'rotate', 't', 'radius', 'opacity', 'label_x', 'label_y', 'heater_length', 'heater_rotate', 'pill_offset', 'loop_spacing', 'pill_shift', 'beam_spread', 'beam_dir', 'beam_tilt', 'mount_height', 'width', 'rssi_1m', 'path_loss', 'sill', 'height', 'h3d', 'z3d', 'heater_height', 'heater_depth', 'heater_elev', 'rail_height', 'rail_boards', 'rail_board_h', 'rail_board_t', 'rail_gap', 'rail_board_bottom', 'elev'].includes(k)) { if (v === '' && !['x', 'y', 'w', 'h'].includes(k)) delete o[k]; else o[k] = num(v); }
+      else if (['x', 'y', 'w', 'h', 'length', 'rotate', 't', 'radius', 'opacity', 'label_x', 'label_y', 'heater_length', 'heater_rotate', 'pill_offset', 'loop_spacing', 'pill_shift', 'beam_spread', 'beam_dir', 'beam_tilt', 'mount_height', 'width', 'rssi_1m', 'path_loss', 'sill', 'height', 'h3d', 'z3d', 'heater_height', 'heater_depth', 'heater_elev', 'rail_height', 'rail_boards', 'rail_board_h', 'rail_board_t', 'rail_gap', 'rail_board_bottom', 'elev', 'top_light'].includes(k)) { if (v === '' && !['x', 'y', 'w', 'h'].includes(k)) delete o[k]; else o[k] = num(v); }
       else if (k === 'floorref') o.floor = v;
       else if (v === '' || v === false) delete o[k]; else o[k] = ['entity', 'tilt', 'humidity', 'temperature', 'air_quality', 'climate'].includes(k) ? resolveEnt((this._hass || {}).states, String(v).trim()) : v;
       if (k === 'model' && o.model) this._modelFit(o);
@@ -3183,7 +3271,7 @@ class HausGrundriss extends HTMLElement {
     return `<h4>Vorlage (Hintergrundplan zum Nachzeichnen)</h4>
       ${t ? `<p><b>${esc(t.name || 'Vorlage')}</b> · ${esc(t.kind || '')}${t.page ? ' · Seite ' + t.page : ''} · ${num(t.w).toFixed(2)} × ${(num(t.w) * num(t.ar, .7)).toFixed(2)} m</p>` : '<p>PDF, DXF oder Bild laden und darüber Räume und Wände zeichnen. DWG bitte vorher als DXF oder PDF speichern (z. B. kostenloser ODA File Converter, LibreCAD, DraftSight).</p>'}
       <label>${t ? 'Andere Datei laden' : 'Datei laden'} (PDF, DXF, PNG, JPG, SVG)<input type="file" accept=".pdf,.dxf,.dwg,image/*" data-tpfile></label>
-      ${busy ? `<p style="color:#4dc3ff">${esc(busy)}</p>` : ''}
+      ${busy ? `<p style="color:${/^Fehler/.test(busy) ? '#ff5a5a' : '#4dc3ff'}">${esc(busy)}</p>` : t && this._tplOk === t.src ? '<p style="color:#3ddc84">✔ Plan geladen. Mit 💾 Speichern dauerhaft übernehmen.</p>' : ''}
       ${t && t.kind === 'pdf' ? `<div class="row"><label>Seite${pdf ? ` (1–${pdf.numPages})` : ''}<input data-tp="page" type="number" step="1" min="1" value="${t.page || 1}" ${pdf ? '' : 'disabled title="PDF erneut laden, um die Seite zu wechseln"'}></label><label>Maßstab 1:<input data-tp="scale" type="number" step="1" min="1" value="${t.scale || ''}" placeholder="z. B. 100"></label></div>` : ''}
       ${t ? `<div class="row"><label>x (m)<input data-tp="x" type="number" step="0.01" value="${num(t.x).toFixed(2)}"></label><label>y (m)<input data-tp="y" type="number" step="0.01" value="${num(t.y).toFixed(2)}"></label></div>
       <div class="row"><label>Breite (m)<input data-tp="w" type="number" step="0.01" value="${num(t.w).toFixed(3)}"></label><label>Drehung °<input data-tp="rot" type="number" step="0.1" value="${num(t.rot)}"></label></div>
@@ -3196,7 +3284,7 @@ class HausGrundriss extends HTMLElement {
       <p>Maßstab: zwei Punkte der Vorlage antippen, deren echten Abstand du kennst (z. B. eine Wandlänge), dann die Länge in Metern eingeben. Verschieben: erst einen Punkt in der Vorlage, dann die Stelle im Plan antippen, wo er hingehört.</p>` : ''}`;
   }
   async _tplLoad(file) {
-    const fl = this._fl(), nm = file.name || 'vorlage', ext = (nm.split('.').pop() || '').toLowerCase();
+    const fid = this._fl().id, nm = file.name || 'vorlage', ext = (nm.split('.').pop() || '').toLowerCase();
     if (ext === 'dwg') { alert('DWG kann der Browser nicht lesen. Bitte im CAD-Programm oder mit dem kostenlosen „ODA File Converter“ als DXF (ASCII) oder PDF speichern und diese Datei laden.'); return; }
     this._tplBusy = 'Vorlage wird vorbereitet …'; this._side();
     try {
@@ -3205,7 +3293,7 @@ class HausGrundriss extends HTMLElement {
         const buf = await file.arrayBuffer(), pdfjs = await import(BASE + 'vendor/pdf.min.js');
         pdfjs.GlobalWorkerOptions.workerSrc = BASE + 'vendor/pdf.worker.min.js';
         const doc = await pdfjs.getDocument({ data: buf }).promise;
-        const r = await this._tplPdfPage(doc, 1); (this._tplDocs = this._tplDocs || {})[fl.id] = { name: nm, doc }; blob = r.blob; ar = r.ar; extra = { page: 1, pw_mm: r.pw_mm, invert: false };
+        const r = await this._tplPdfPage(doc, 1); (this._tplDocs = this._tplDocs || {})[fid] = { name: nm, doc }; blob = r.blob; ar = r.ar; extra = { page: 1, pw_mm: r.pw_mm, invert: false };
       } else if (kind === 'dxf') {
         const { segs, unit } = dxfParse(await file.text()); if (!segs.length) throw new Error('keine Linien in der DXF gefunden (nur ASCII-DXF)');
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; segs.forEach(sg => sg.forEach(([x, y]) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }));
@@ -3221,13 +3309,17 @@ class HausGrundriss extends HTMLElement {
       }
       this._tplBusy = 'wird in Home Assistant abgelegt …'; this._side();
       const src = await this._tplStore(blob, nm.replace(/\.[^.]+$/, '') + '.png');
-      const old = fl.template || {}, bb = floorBBox(this._plan, fl);
+      const pa = await new Promise(res => { const a = planAnalyse(src, () => res(a)); if (!a.busy) res(a); });   // schiefen Scan gleich gerade richten
+      if (pa.err === 'Bild nicht ladbar') throw new Error('Der Plan wurde abgelegt, lässt sich aber nicht wieder laden (' + src.slice(0, 60) + ')');
+      // Etage erst jetzt holen: während des Ladens kann der Plan neu gesetzt worden sein (Rückgängig, Etage umbenannt …)
+      const fl = this._plan.floors.find(f => f.id === fid) || this._fl();
+      // leere Etage: Vorlage so groß und dort ablegen wie die Ebene darunter, nicht bei 0/0
+      const uf = !fl.rooms.length && !fl.walls.length && underFloor(this._plan, fl), old = fl.template || {}, bb = floorBBox(this._plan, uf && underPts(uf).length ? uf : fl);
       if (!w) w = extra.pw_mm && old.scale ? extra.pw_mm * old.scale / 1000 : (old.w || Math.max(8, bb[2] - bb[0]));
       fl.template = Object.assign({ x: old.x ?? bb[0], y: old.y ?? bb[1], rot: old.rot || 0, opacity: old.opacity ?? .55, scale: old.scale }, extra, { src, ar: +ar.toFixed(5), w: +w.toFixed(4), name: nm, kind });
       if (!fl.template.scale) delete fl.template.scale;
-      const pa = await new Promise(res => { const a = planAnalyse(src, () => res(a)); if (!a.busy) res(a); });   // schiefen Scan gleich gerade richten
       if (pa.ok && pa.skew && !num(old.rot)) fl.template.rot = -pa.skew;
-      TPL_ON = true; this._tplBusy = null; this._vb = null; this._commit(); this._editBuild();
+      TPL_ON = true; try { localStorage.setItem('haus-grundriss:vorlage', '1'); } catch (er) { /* egal */ } this._tplBusy = null; this._tplOk = fl.template.src; this._floor = fl.id; this._sel = null; this._vb = null; this._commit(); this._editBuild();
     } catch (e) { this._tplBusy = 'Fehler: ' + ((e && e.message) || e); this._side(); }
   }
   async _tplPdfPage(doc, n) {
@@ -3416,7 +3508,7 @@ class HausGrundriss extends HTMLElement {
     } else if (s.t === 'room') {
       const parents = Object.fromEntries([['', '– eigener Raum –'], ...fl.rooms.filter(x => x !== o && !x.part_of).map(x => [x.id, x.name || x.id])]);
       const hA = (this._hass && this._hass.areas) || {}, aidE = haArea(this._hass, o), auto = !o.area ? haArea(this._hass, Object.assign({}, o, { area: undefined })) : null;
-      const used = new Set(); this._plan.floors.forEach(f => { f.devices.forEach(d => { used.add(d.entity); (d.spots || []).forEach(q => used.add(q.entity)); }); f.openings.forEach(x => { used.add(x.entity); used.add(x.tilt); }); f.rooms.forEach(x => [x.temperature, x.humidity, x.climate, x.air_quality].forEach(e => used.add(e))); });
+      const used = new Set(); this._plan.floors.forEach(f => { f.devices.forEach(d => { used.add(d.entity); (d.spots || []).forEach(q => used.add(q.entity)); }); f.openings.forEach(x => { used.add(x.entity); used.add(x.tilt); opCts(x).forEach(q => { used.add(q.entity); used.add(q.tilt); }); }); f.rooms.forEach(x => [x.temperature, x.humidity, x.climate, x.air_quality].forEach(e => used.add(e))); });
       const sug = aidE ? areaGroups(this._hass, aidE).G.filter(g => g.k !== 'werte' && g.k !== 'medien').flatMap(g => g.ids).filter(id => !used.has(id)) : [];
       this._entFirst = aidE ? areaEnts(this._hass, aidE) : null;
       const areaUI = !Object.keys(hA).length ? '' : `<h4>Home-Assistant-Bereich</h4>${sel('area', 'Verknüpfter Bereich', o.area || '', Object.assign({ '': `automatisch über den Namen${auto ? ' → ' + hA[auto].name : ' (kein passender Bereich)'}`, '-': 'keiner' }, Object.fromEntries(Object.values(hA).sort((x, y) => x.name.localeCompare(y.name, 'de')).map(x => [x.area_id, x.name]))))}
@@ -3483,9 +3575,11 @@ class HausGrundriss extends HTMLElement {
         <div class="row">${o.type === 'window' ? inp('sill', 'Brüstungshöhe – Fenster beginnt bei (m)', o.sill ?? '', 'number', 'placeholder="0.9"') : ''}${inp('height', o.type === 'window' ? 'Fensterhöhe (m)' : o.type === 'door' ? 'Türhöhe (m)' : 'Durchgangshöhe 3D (m)', o.height ?? '', 'number', `placeholder="${o.type === 'window' ? 1.3 : 2.05}"`)}</div>
         ${o.type === 'window' ? `<p>Oberkante Fenster (Sturz): ${(num(o.sill, .9) + num(o.height, 1.3)).toFixed(2)} m</p>${sel('win_pos', 'Lage in der Wand (Laibung)', o.win_pos || 'mid', { mid: 'mittig', out: 'außen bündig (tiefe Laibung innen)', in: 'innen bündig (tiefe Laibung außen)' })}<label class="chk"><input type="checkbox" data-f="no_sill_board" ${o.no_sill_board ? 'checked' : ''}> keine Fensterbank innen</label>` : ''}
         ${o.type !== 'window' ? `<div class="row">${inp('elev', 'Unterkante über Boden (m)', o.elev ?? '', 'number', 'placeholder="0"')}</div><p>Für Abstellkammern, Schrank- oder Wandtüren, die höher beginnen. Darunter bleibt Wand.</p>` : ''}
+        ${pas ? '' : this._fieldSide(o, dom => this._entList(dom))}
+        ${o.type === 'window' ? clr('frame_color', 'Farbe Fensterrahmen', o.frame_color, '#eceef0') : ''}
         ${o.type === 'door' ? this._doorSide(o) : ''}
         <div class="row">${inp('x', 'x', o.x, 'number')}${inp('y', 'y', o.y, 'number')}</div>
-        <div class="btns"><button class="btn" data-a="flip">⇅ Seite wechseln</button>${o.type === 'door' ? `<button class="btn" data-a="hinge">⇆ Anschlag ${o.hinge === 'right' ? 'rechts' : 'links'}</button>` : ''}</div><p>Ziehen = entlang der Wände verschieben (rastet an der nächsten Wand ein).</p>${tools}`;
+        <div class="btns"><button class="btn" data-a="flip">⇅ Seite wechseln</button>${o.type === 'door' && !(o.fields || []).length ? `<button class="btn" data-a="hinge">⇆ Anschlag ${o.hinge === 'right' ? 'rechts' : 'links'}</button>` : ''}</div><p>Ziehen = entlang der Wände verschieben (rastet an der nächsten Wand ein).</p>${tools}`;
     } else if (s.t === 'dev') {
       const dom = { tablet: ['sensor', 'binary_sensor', 'switch', 'light', 'media_player'], light: ['light'], switch: ['switch', 'input_boolean', 'fan'], climate: ['climate'], sensor: ['sensor'], binary: ['binary_sensor'], tracker: ['device_tracker', 'person', 'sensor'] }[o.type];
       h = `<h4>Gerät</h4>${sel('type', 'Typ', o.type, TYPES)}${o.type === 'bleproxy' || o.type === 'pc' ? '' : ent('entity', 'Entität', o.entity, dom)}${inp('name', o.type === 'bleproxy' ? 'Name (leer = Name des Proxys)' : 'Name (leer = Name aus HA)', o.name)}
@@ -3564,15 +3658,33 @@ class HausGrundriss extends HTMLElement {
       ${sel('pass_skirt', 'Fußleiste', o.pass_skirt || 'weiter', { weiter: 'läuft in die Laibung weiter (beide Seiten)', eine: 'nur eine Übergangsleiste am Boden', keine: 'keine Leiste' })}
       ${(o.pass_skirt || 'weiter') !== 'keine' ? clr('pass_skirt_color', 'Farbe Leiste', o.pass_skirt_color, (this._plan.style || {}).skirting || '#efece6') : ''}`;
   }
+  // Aufteilung in Felder: mehrflügelige Fenster, Fensterfronten mit Türen, Türen mit Seitenfenstern
+  _fieldSide(o, list) {
+    const F = o.fields || [], L0 = opFields(o) || [], door = o.type === 'door', PR = FIELD_PRESETS[door ? 'door' : 'window'], sig = f => JSON.stringify((f || []).map(x => [x.kind, x.hinge === 'right' && x.kind !== 'glass'])), cur = sig(F);
+    const inp = (k, f, lab, v, ph) => `<label>${lab}<input data-fd="${f}:${k}" type="number" step="0.01" min="0" value="${v ?? ''}" placeholder="${ph}"></label>`;
+    const ent = (k, f, lab, v, id) => `<label>${lab}<input data-fd="${f}:${k}" list="dl-fd${id}" value="${esc(v ?? '')}" placeholder="binary_sensor.…"></label>`;
+    const mi = F.findIndex(f => f.kind === 'door') >= 0 ? F.findIndex(f => f.kind === 'door') : F.findIndex(f => f.kind === 'sash');
+    return `<h4>${door ? 'Türelement (Tür + Fenster daneben)' : 'Aufteilung (Flügel, Türen, Scheiben)'}</h4>
+      <div class="btns">${Object.entries(PR).map(([k, v]) => `<button class="btn ${sig(v[1]) === cur ? 'on' : ''}" data-a="fp:${k}">${v[0]}</button>`).join('')}</div>
+      ${F.length ? `<datalist id="dl-fd1">${list(['binary_sensor', 'sensor'])}</datalist>` : ''}
+      ${F.map((f, k) => `<div style="border:1px solid #2c2f35;border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px"><b style="color:#c9ccd2">Feld ${k + 1} · ${num((L0[k] || {}).w).toFixed(2)} m</b>
+        <div class="row"><label>Art<select data-fd="kind:${k}">${Object.entries(FIELD_KINDS).map(([a, b]) => `<option value="${a}" ${a === f.kind ? 'selected' : ''}>${b}</option>`).join('')}</select></label>${inp(k, 'w', 'Breite (m)', f.w, 'Rest')}</div>
+        <div class="row">${f.kind !== 'glass' ? `<label>Anschlag<select data-fd="hinge:${k}"><option value="left">links</option><option value="right" ${f.hinge === 'right' ? 'selected' : ''}>rechts</option></select></label>` : ''}${f.kind !== 'door' ? inp(k, 'sill', 'beginnt bei Höhe (m)', f.sill, 'wie Element') : ''}</div>
+        ${f.kind !== 'glass' ? `<div class="row">${ent(k, 'entity', 'Kontakt offen', f.entity, 1)}${ent(k, 'tilt', 'Kontakt gekippt', f.tilt, 1)}</div>${k === mi ? '<p>Ohne eigenen Kontakt gilt hier der Kontakt des Elements oben.</p>' : ''}` : ''}
+        <div class="btns"><button class="btn" data-a="fup:${k}" ${k ? '' : 'disabled'} title="nach links">◀</button><button class="btn" data-a="fdn:${k}" ${k < F.length - 1 ? '' : 'disabled'} title="nach rechts">▶</button><button class="btn warn" data-a="fdel:${k}">🗑 Feld entfernen</button></div></div>`).join('')}
+      <div class="btns"><button class="btn" data-a="fadd:glass">+ Scheibe</button><button class="btn" data-a="fadd:sash">+ Flügel</button><button class="btn" data-a="fadd:door">+ Tür</button></div>
+      <label>Oberlicht: Glas über die ganze Breite, Höhe (m)<input data-f="top_light" type="number" step="0.01" min="0" value="${o.top_light ?? ''}" placeholder="keins"></label>
+      ${F.length ? '<p>Die Nummern stehen auch im Plan. „beginnt bei Höhe“ setzt unter der Scheibe eine geschlossene Füllung ein.</p>' : ''}`;
+  }
   // Tür: Material, Farben, Glasausschnitte (Lage/Größe/Form) für die 3D-Ansicht
   _doorSide(o) {
     const sel = (k, lab, v, opts) => `<label>${lab}<select data-f="${k}">${Object.entries(opts).map(([a, b]) => `<option value="${a}" ${a === v ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></label>`;
     const clr = (k, lab, v, def) => `<label>${lab}<span class="row" style="gap:6px"><input type="color" data-f="${k}" value="${esc(v || def)}" style="height:34px;padding:2px"><button class="btn" data-a="clr:${k}" ${v ? '' : 'disabled'}>Standard</button></span></label>`;
     const m = DOOR_MATS[o.door_mat] ? o.door_mat : 'wood', P = o.panes || [], H = num(o.height, 2.05), W = num(o.length, .9) - .04;
     const pf = (k, f, lab, v, ex = '') => `<label>${lab}<input data-gp="${f}:${k}" type="number" step="0.01" value="${v ?? ''}" ${ex}></label>`;
-    return `<h4>Tür (3D)</h4>${sel('door_mat', 'Material Türblatt', m, DOOR_MATS)}
+    return `<h4>Türtyp</h4><div class="btns">${Object.entries(DOOR_KINDS).map(([k, v]) => `<button class="btn ${o.door_kind === k ? 'on' : ''}" data-a="dk:${k}">${v[0]}</button>`).join('')}</div><p>Setzt Material, Farben, Griffe und Glas; danach alles einzeln änderbar.</p><h4>Tür (3D)</h4>${sel('door_mat', 'Material Türblatt', m, DOOR_MATS)}
       <div class="row">${sel('handle_open', 'Griff Öffnungsseite', o.handle_open || 'lever', HANDLES)}${sel('handle_other', 'Griff andere Seite', o.handle_other || 'lever', HANDLES)}</div>${clr('handle_color', 'Farbe Griffe', o.handle_color, '#c9ccd1')}
-      <div class="row">${clr('leaf_color', 'Farbe Türblatt', o.leaf_color, m === 'plastic' ? '#f1f1ee' : m === 'glass' ? '#d9dcdf' : '#a3805d')}${clr('frame_color', 'Farbe Türrahmen (Zarge)', o.frame_color, '#eceef0')}</div>
+      <div class="row">${clr('leaf_color', 'Farbe Türblatt', o.leaf_color, m === 'plastic' ? '#f1f1ee' : m === 'glass' ? '#d9dcdf' : m === 'steel' ? '#9aa0a6' : m === 'alu' ? '#3a3f45' : '#a3805d')}${clr('frame_color', 'Farbe Türrahmen (Zarge)', o.frame_color, '#eceef0')}</div>
       ${m !== 'glass' ? `<h4>Glas im Türblatt (${P.length})</h4><div class="btns"><button class="btn ${P.length ? '' : 'on'}" data-a="gp:ohne">ohne Glas</button>${Object.entries(GLASS_PRESETS).map(([k, v]) => `<button class="btn" data-a="gp:${k}">${v[0]}</button>`).join('')}</div>` : ''}
       ${m === 'glass' || P.length ? sel('glass_type', 'Glasart', o.glass_type || 'clear', { clear: 'Klarglas', frosted: 'Milchglas / satiniert', tinted: 'getönt' }) : ''}
       ${m !== 'glass' ? P.map((q, k) => `<div style="border:1px solid #2c2f35;border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px"><b style="color:#c9ccd2">Glas ${k + 1}</b>
@@ -3646,6 +3758,6 @@ if (!customElements.get('haus-grundriss')) customElements.define('haus-grundriss
 if (!customElements.get('home-twin-card')) customElements.define('home-twin-card', class HomeTwinCard extends HausGrundriss { });
 window.customCards = window.customCards || [];
 if (!window.customCards.some(c => c.type === 'home-twin-card')) window.customCards.push({ type: 'home-twin-card', name: 'Home Twin', description: 'Digitaler Zwilling: Grundriss mit Etagen, Räumen, Geräten, Möbeln und Ausschnitten für Raum-Panels (Plan in der Integration home_twin)' });
-window.HausGrundriss = window.HomeTwin = { VERSION, BASE, pcDim, pcState, pcSrc, PC_COL, PC_STYLE, normPlan, bldOf, planSource, FURN, DEFS, FLOORTYPES, AREATYPES, areaOk, areaW, floorWalls, floorBBox, openingBand, emitters, isOn, lightCol, heatingOn, contactState, resolveEnt, realTex, heaterDim, HEATERS, dayLight, opRooms, roomGrp, roomAt, edgeKind, pip };
+window.HausGrundriss = window.HomeTwin = { VERSION, BASE, pcDim, pcState, pcSrc, PC_COL, PC_STYLE, normPlan, bldOf, planSource, FURN, DEFS, FLOORTYPES, AREATYPES, areaOk, areaW, floorWalls, floorBBox, openingBand, emitters, isOn, lightCol, heatingOn, contactState, opFields, opEnt, resolveEnt, realTex, heaterDim, HEATERS, dayLight, opRooms, roomGrp, roomAt, edgeKind, pip };
 console.info(`%c HOME TWIN %c ${VERSION} `, 'background:#4dc3ff;color:#000;font-weight:700', 'background:#222;color:#fff');
 })();
