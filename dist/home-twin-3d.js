@@ -6,7 +6,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 
-export const VERSION3D = '2.13.0-beta.1';
+export const VERSION3D = '2.14.0-beta.1';
 const HG = () => window.HausGrundriss;
 const num = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -227,7 +227,7 @@ function wallJoints(walls) {
 }
 // Wandstücke zu EINEM Körper verschmelzen: nur die Umrisskanten der gemeinsamen Fläche werden zu Wandflächen, alles
 // Innenliegende (Stöße, Überlappungen) fällt weg. Stück: { P, z0, z1, side: [{ col, jamb, free } je Kante] }
-function mergeWalls(pieces) {
+function mergeWalls(pieces, zCut) {
   const Q = v => Math.round(v * 1e4) / 1e4, qp = p => [Q(p[0]), Q(p[1])], K = p => p[0].toFixed(4) + ',' + p[1].toFixed(4);
   const E = []; pieces.forEach((o, i) => {
     o.Q = o.P.map(qp); o.bb = [Math.min(...o.Q.map(p => p[0])), Math.min(...o.Q.map(p => p[1])), Math.max(...o.Q.map(p => p[0])), Math.max(...o.Q.map(p => p[1]))];
@@ -248,7 +248,7 @@ function mergeWalls(pieces) {
     for (let k = 0; k + 1 < c.length; k++) { const ka = K(c[k]), kb = K(c[k + 1]), key = ka < kb ? ka + '|' + kb : kb + '|' + ka; let q = sub.get(key); if (!q) sub.set(key, q = { a: c[k], b: c[k + 1], src: [] }); q.src.push(e); }
   });
   const inP = (o, x, y) => { if (x < o.bb[0] || x > o.bb[2] || y < o.bb[1] || y > o.bb[3]) return false; let r = false; const P = o.Q; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > y) !== (P[j][1] > y) && x < (P[j][0] - P[i][0]) * (y - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) r = !r; return r; };
-  const zs = [...new Set(pieces.flatMap(o => [Q(o.z0), Q(o.z1)]))].sort((a, b) => a - b), faces = [];
+  const zs = [...new Set(pieces.flatMap(o => [Q(o.z0), Q(o.z1)]).concat(zCut ? [Q(zCut)] : []))].sort((a, b) => a - b), faces = [];
   sub.forEach(({ a, b, src }) => {
     const L = dist(a, b); if (L < 1e-4) return; const n = [(b[1] - a[1]) / L, -(b[0] - a[0]) / L], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, e = 4e-4;
     const R = pieces.filter(o => inP(o, mx + n[0] * e, my + n[1] * e)), S = pieces.filter(o => inP(o, mx - n[0] * e, my - n[1] * e));
@@ -256,7 +256,7 @@ function mergeWalls(pieces) {
       const z = (zs[k] + zs[k + 1]) / 2, at = o => o.z0 < z && o.z1 > z, r = R.some(at), l = S.some(at); if (r === l) continue;
       const own = src.filter(x => at(pieces[x.i])).map(x => pieces[x.i].side[x.j]); if (!own.length) continue;
       const sd = own.find(x => x.col) || own[0];
-      faces.push({ a: r ? b : a, b: r ? a : b, n: r ? [-n[0], -n[1]] : n, z0: zs[k], z1: zs[k + 1], col: sd.col || '', jamb: own.every(x => x.jamb), free: own.every(x => x.free) });
+      faces.push({ ow: (own.find(x => x.ow != null) || {}).ow, a: r ? b : a, b: r ? a : b, n: r ? [-n[0], -n[1]] : n, z0: zs[k], z1: zs[k + 1], col: sd.col || '', jamb: own.every(x => x.jamb), free: own.every(x => x.free) });
     }
   });
   return faces;
@@ -270,8 +270,8 @@ function wallMesh(pieces, faces, capM, sideOf, H) {
     const c = [R.reduce((s, p) => s + p[0], 0) / R.length, R.reduce((s, p) => s + p[1], 0) / R.length], cap = B.get('cap');
     const ccw = R.reduce((s, p, i) => { const q = R[(i + 1) % R.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) > 0;
     R.forEach((p, i) => { const q = R[(i + 1) % R.length], [x, y] = ccw ? [q, p] : [p, q];   // y zeigt in 3D nach hinten → Umlauf gespiegelt
-      tri(o.z1 >= H - .001 ? topB : cap, [[c[0], c[1], o.z1], [x[0], x[1], o.z1], [y[0], y[1], o.z1]], [0, 1, 0]);
-      if (o.z0 > 0) tri(cap, [[c[0], c[1], o.z0], [y[0], y[1], o.z0], [x[0], x[1], o.z0]], [0, -1, 0]); });
+      if (!o.noTop) tri(o.z1 >= H - .001 ? topB : cap, [[c[0], c[1], o.z1], [x[0], x[1], o.z1], [y[0], y[1], o.z1]], [0, 1, 0]);
+      if (o.z0 > 0 && !o.noBot) tri(cap, [[c[0], c[1], o.z0], [y[0], y[1], o.z0], [x[0], x[1], o.z0]], [0, -1, 0]); });
   });
   faces.forEach(f => {
     let o = B.get(f.col); if (!o) B.set(f.col, o = { p: [], n: [] }); const { a, b, z0, z1 } = f, n = [f.n[0], 0, f.n[1]];
@@ -281,6 +281,79 @@ function wallMesh(pieces, faces, capM, sideOf, H) {
   const p = [], n = [], ms = [], grp = []; B.forEach((o, k) => { if (!o.p.length) return; grp.push([p.length / 3, o.p.length / 3, ms.length]); ms.push(k === 'cap' ? capM : sideOf(k)); for (const v of o.p) p.push(v); for (const v of o.n) n.push(v); });
   const g = geo(p, n); grp.forEach(q => g.addGroup(...q)); const m = new THREE.Mesh(g, ms), t = new THREE.Mesh(geo(topB.p, topB.n), capM);
   m.castShadow = m.receiveShadow = t.castShadow = true; return topB.p.length ? [m, t] : [m];
+}
+// Außenbereich um die Räume: Raster, vom Rand her geflutet; Lücken unter 1 m zwischen Räumen gelten nicht als außen
+function outsideMap(polys) {
+  const g = .1, m = 1.6, X = polys.flatMap(P => P.map(p => p[0])), Y = polys.flatMap(P => P.map(p => p[1])); if (!X.length) return () => true;
+  const x0 = Math.min(...X) - m, y0 = Math.min(...Y) - m, W = Math.min(1500, Math.ceil((Math.max(...X) + m - x0) / g)), H = Math.min(1500, Math.ceil((Math.max(...Y) + m - y0) / g)), D = new Float32Array(W * H).fill(1e6);
+  polys.forEach(P => {   // Zeilenweise füllen
+    const ya = Math.max(0, Math.floor((Math.min(...P.map(p => p[1])) - y0) / g)), yb = Math.min(H - 1, Math.ceil((Math.max(...P.map(p => p[1])) - y0) / g));
+    for (let j = ya; j <= yb; j++) { const y = y0 + (j + .5) * g, c = []; P.forEach((a, i) => { const b = P[(i + 1) % P.length]; if ((a[1] > y) !== (b[1] > y)) c.push((b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]); }); c.sort((p, q) => p - q); for (let k = 0; k + 1 < c.length; k += 2) for (let i = Math.max(0, Math.round((c[k] - x0) / g)); i < Math.min(W, Math.round((c[k + 1] - x0) / g)); i++) D[j * W + i] = 0; }
+  });
+  const chamfer = A => { const d2 = Math.SQRT2; for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { let v = A[j * W + i]; if (i) v = Math.min(v, A[j * W + i - 1] + 1); if (j) { v = Math.min(v, A[(j - 1) * W + i] + 1); if (i) v = Math.min(v, A[(j - 1) * W + i - 1] + d2); if (i < W - 1) v = Math.min(v, A[(j - 1) * W + i + 1] + d2); } A[j * W + i] = v; }
+    for (let j = H - 1; j >= 0; j--) for (let i = W - 1; i >= 0; i--) { let v = A[j * W + i]; if (i < W - 1) v = Math.min(v, A[j * W + i + 1] + 1); if (j < H - 1) { v = Math.min(v, A[(j + 1) * W + i] + 1); if (i) v = Math.min(v, A[(j + 1) * W + i - 1] + d2); if (i < W - 1) v = Math.min(v, A[(j + 1) * W + i + 1] + d2); } A[j * W + i] = v; } };
+  chamfer(D); const F = new Float32Array(W * H).fill(1e6), st = [0]; F[0] = 0;
+  while (st.length) { const k = st.pop(), i = k % W, j = (k - i) / W; [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([a, b]) => { const x = i + a, y = j + b, q = y * W + x; if (x >= 0 && y >= 0 && x < W && y < H && F[q] && D[q] > 5) { F[q] = 0; st.push(q); } }); }
+  chamfer(F); return p => { const i = Math.floor((p[0] - x0) / g), j = Math.floor((p[1] - y0) / g); return i < 0 || j < 0 || i >= W || j >= H || F[j * W + i] <= 5.6; };
+}
+// Schnitthöhe der Außenwände: eine durchgehende Oberkante über alle zusammenhängenden Außenwände, überall höchstens 45° steil.
+// O = [{ a, u, L, t }] (Achsen). Berührungspunkte bekommen auf beiden Wänden dieselbe Höhe → an Ecken gibt es keine Stufen.
+class WallCut {
+  constructor(O, prune) {
+    O.forEach(w => { w.c = []; }); this.O = O;
+    const at = (w, s) => [w.a[0] + w.u[0] * s, w.a[1] + w.u[1] * s], pr = (w, p) => (p[0] - w.a[0]) * w.u[0] + (p[1] - w.a[1]) * w.u[1], cl = (w, s) => clamp(s, 0, w.L);
+    for (let i = 0; i < O.length; i++) for (let j = i + 1; j < O.length; j++) {
+      const p = O[i], q = O[j], den = p.u[0] * q.u[1] - p.u[1] * q.u[0], sn = Math.abs(den), reach = (p.t + q.t) / 2 + .06; let sp, sq;
+      if (sn > .1) { const r = [q.a[0] - p.a[0], q.a[1] - p.a[1]]; sp = cl(p, (r[0] * q.u[1] - r[1] * q.u[0]) / den); sq = cl(q, pr(q, at(p, sp))); sp = cl(p, pr(p, at(q, sq))); }
+      else { let b = null; [[0, null], [p.L, null], [null, 0], [null, q.L]].forEach(([x, y]) => { const a = x != null ? x : cl(p, pr(p, at(q, y))), c = y != null ? y : cl(q, pr(q, at(p, x))), d = dist(at(p, a), at(q, c)); if (!b || d < b[2]) b = [a, c, d]; }); [sp, sq] = b; }
+      if (dist(at(p, sp), at(q, sq)) > reach) continue;
+      const N = { v: 0, r: sn > .1 ? Math.min(1, reach / 2 / Math.max(.3, sn) + .03) : .06, e: [[i, sp], [j, sq]] }; p.c.push({ s: sp, N, o: q }); q.c.push({ s: sq, N, o: p });
+    }
+    // Sackgassen: kurze Außenstücke, die im Innern enden, gelten als Innenwand; lange laufen dort unter 45° aus
+    const end = (w, s) => !w.c.some(k => !k.o.off && Math.abs(k.s - s) <= k.N.r + .15);
+    for (let ch = true; ch;) { ch = false; O.forEach(w => { if (w.off) return; w.d0 = end(w, 0); w.d1 = end(w, w.L); if (prune && (w.d0 || w.d1) && w.L < 2.5) { w.off = true; ch = true; } }); }
+    O.forEach(w => { w.c = w.c.filter(k => !k.o.off); });
+    this.nodes = [...new Set(O.filter(w => !w.off).flatMap(w => w.c.map(k => k.N)))];
+  }
+  ramp(w, s) { const r = w.k == null ? w.v : w.k0 + w.k * s; let h = clamp(r, this.lo, this.hi); if (w.d0) h = Math.min(h, this.lo + Math.max(0, s)); if (w.d1) h = Math.min(h, this.lo + Math.max(0, w.L - s)); return h; }
+  // f = Blickrichtung (null = überall halb), t = Bildmitte
+  set(f, t, lo, hi) {
+    this.lo = lo; this.hi = hi;
+    this.O.forEach(w => { w.k = null; w.v = lo; if (!f) return; const uf = w.u[0] * f[0] + w.u[1] * f[1], b = (w.a[0] - t[0]) * f[0] + (w.a[1] - t[1]) * f[1]; if (Math.abs(uf) < 1e-4) w.v = b > 0 ? hi : lo; else { w.k = uf > 0 ? 1 : -1; w.k0 = lo + b / Math.abs(uf); } });
+    this.nodes.forEach(N => { N.v = Math.max(...N.e.map(([i, s]) => this.ramp(this.O[i], s))); });
+    for (let n = 0, ch = true; ch && n < 60; n++) { ch = false; this.O.forEach(w => { if (!w.off) w.c.forEach(p => w.c.forEach(q => { const v = q.N.v - Math.max(0, Math.abs(p.s - q.s) - p.N.r - q.N.r); if (v > p.N.v + 1e-5) { p.N.v = v; ch = true; } })); }); }
+  }
+  h(i, s) { const w = this.O[i]; if (!w || w.off) return this.lo; let h = this.ramp(w, s); const d = w.c.map(k => Math.max(0, Math.abs(s - k.s) - k.N.r)); w.c.forEach((k, n) => { h = Math.max(h, k.N.v - d[n]); }); w.c.forEach((k, n) => { h = Math.min(h, k.N.v + d[n]); }); return h; }
+}
+// Oberer Teil der Außenwände (über halber Höhe): Flächen fein unterteilt, Höhen folgen der Schnittkante
+// tops = Oberkanten (ohne Schatten, wie die übrigen Wandköpfe), sonst die Seitenflächen
+function cutMesh(net, pieces, faces, zc, capM, sideOf, tops) {
+  const G3 = new Map([['cap', []]]), S = (i, p) => { const w = net.O[i]; return (p[0] - w.a[0]) * w.u[0] + (p[1] - w.a[1]) * w.u[1]; }, lerp = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+  if (tops) pieces.forEach(o => {
+    if (o.ow == null || o.z1 <= zc + .001) return; const P = o.P, n = o.wedge ? 1 : Math.max(1, Math.ceil(Math.max(dist(P[0], P[1]), dist(P[3], P[2])) / .06)), cap = G3.get('cap');
+    for (let i = 0; i < n; i++) { let q = [lerp(P[0], P[1], i / n), lerp(P[0], P[1], (i + 1) / n), lerp(P[3], P[2], (i + 1) / n), lerp(P[3], P[2], i / n)]; if (q.reduce((a, p, k) => { const r = q[(k + 1) % 4]; return a + p[0] * r[1] - r[0] * p[1]; }, 0) > 0) q = q.reverse();
+      const e = { q, s: q.map(p => S(o.ow, p)), i: o.ow, z0: o.z0, z1: o.z1 }; cap.push({ ...e, k: 'top' }); if (o.z0 > zc) cap.push({ ...e, k: 'bot' }); }
+  });
+  else faces.forEach(f => {
+    if (f.ow == null || f.z0 < zc - .001) return; if (!G3.has(f.col)) G3.set(f.col, []); const A = G3.get(f.col), n = Math.max(1, Math.ceil(dist(f.a, f.b) / .06));
+    for (let i = 0; i < n; i++) { const p = lerp(f.a, f.b, i / n), q = lerp(f.a, f.b, (i + 1) / n); A.push({ k: 'side', q: [p, q], s: [S(f.ow, p), S(f.ow, q)], i: f.ow, z0: f.z0, z1: f.z1, n: f.n }); }
+  });
+  const all = [], g = new THREE.BufferGeometry(), ms = []; G3.forEach((A, k) => { if (!A.length) return; g.addGroup(all.length * 6, A.length * 6, ms.length); ms.push(k === 'cap' ? capM : sideOf(k)); all.push(...A); });
+  if (!all.length) return null;
+  const pos = new Float32Array(all.length * 18), nor = new Float32Array(all.length * 18), T = [0, 1, 2, 0, 2, 3];
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  const m = new THREE.Mesh(g, ms); m.frustumCulled = false; m.name = 'walls-cut'; m.receiveShadow = !tops;
+  m.userData.update = () => {
+    all.forEach((e, x) => {
+      const o = x * 18, h = e.s.map(s => net.h(e.i, s)), gone = h.every(v => v <= e.z0 + 1e-4) && (e.z0 > zc + .001 || e.k === 'side'), y = h.map(v => clamp(v, e.z0, e.z1));
+      const V = e.k === 'side' ? [[e.q[0], e.z0], [e.q[0], y[0]], [e.q[1], y[1]], [e.q[1], e.z0]] : e.q.map((p, k) => [p, e.k === 'top' ? y[k] : e.z0]); if (e.k === 'bot') V.reverse();
+      let N = e.n && [e.n[0], 0, e.n[1]];
+      if (!N) { if (e.k === 'bot') N = [0, -1, 0]; else { const a = V[0], b = V[2], c = V[1], d = V[3], p = [b[0][0] - a[0][0], b[1] - a[1], b[0][1] - a[0][1]], q = [d[0][0] - c[0][0], d[1] - c[1], d[0][1] - c[0][1]]; N = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]; const l = (Math.hypot(...N) || 1) * (N[1] < 0 ? -1 : 1); N = N.map(v => v / l); } }
+      T.forEach((t, k) => { const j = o + k * 3, v = V[t]; pos[j] = v[0][0]; pos[j + 1] = gone ? -99 : v[1]; pos[j + 2] = v[0][1]; nor[j] = N[0]; nor[j + 1] = N[1]; nor[j + 2] = N[2]; });
+    });
+    g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = true;
+  };
+  return m;
 }
 const opRange = (op, H) => { if (op.type === 'window') return [clamp(num(op.sill, .9), 0, H), clamp(num(op.sill, .9) + num(op.height, 1.3), 0, H)]; const e = clamp(num(op.elev, 0), 0, Math.max(0, H - .1)); return [e, Math.min(H - .02, e + num(op.height, 2.05))]; };
 
@@ -515,46 +588,40 @@ export class Twin3D {
       const F = [.1, .3, .5, .7, .9], inner = F.filter(f => { const mx = w.a[0] + ux * f, my = w.a[1] + uy * f; return side(mx, my, 1) && side(mx, my, -1); }).length;
       return inner * 2 < F.length;
     };
-    this.wallCuts = []; this.lids = [];
-    const lidM = mat('wall:lid', () => std(WALL_TOP, { roughness: .95, side: THREE.DoubleSide }));
-    const mkLid = (q, z1, wc) => {
-      const A = q[0], B = q[1], Cq = q[2], D = q[3], len = Math.hypot(B[0] - A[0], B[1] - A[1]), N = Math.max(1, Math.ceil(len / .04));
-      const P = [], idx = [];
-      for (let i = 0; i <= N; i++) { const f = i / N; P.push([A[0] + (B[0] - A[0]) * f, A[1] + (B[1] - A[1]) * f], [D[0] + (Cq[0] - D[0]) * f, D[1] + (Cq[1] - D[1]) * f]); }
-      for (let i = 0; i < N; i++) { const a = 2 * i, b = a + 1, c = a + 2, d = a + 3; idx.push(a, c, b, b, c, d); }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(P.length * 3), 3)); g.setIndex(idx);
-      const m = new THREE.Mesh(g, lidM); m.receiveShadow = true; m.castShadow = false; m.frustumCulled = false; R.add(m);
-      this.lids.push({ g, P, z1, wc });
-    };
-    // Alle Wandstücke sammeln und je Schnittgruppe zu einem Körper verschmelzen. Eine Gruppe = alles, was gleich geschnitten
-    // wird: ganze Wände → alles zusammen; halbe Wände → alle Innenwände, dazu je Außenwand-Flucht eine Gruppe.
-    const joints = wallJoints(walls), WG = new Map(), grpOf = new Map(), wallH = w => w.h == null || w.h === '' ? H : clamp(num(w.h, H), .05, 6), sideOf = c => c ? mat('wcol:' + c, () => std(c, { roughness: .9 })) : sideM;
-    const cutOf = w => {
-      const L = dist(w.a, w.b); if (L < .01) return null; const u = [(w.b[0] - w.a[0]) / L, (w.b[1] - w.a[1]) / L];
-      let c = this.wallCuts.find(q => Math.abs(q.u[0] * u[1] - q.u[1] * u[0]) < .01 && Math.abs((w.a[0] - q.a[0]) * q.u[1] - (w.a[1] - q.a[1]) * q.u[0]) < .1);
-      if (!c) this.wallCuts.push(c = { id: 'wc' + this.wallCuts.length, pl: new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e4), a: w.a, u });
-      return c;
-    };
+    // Alle Wandstücke zu EINEM Körper verschmelzen. Halbe Wände: Innenwände enden auf halber Höhe, Außenwände haben darüber
+    // einen Aufsatz, dessen Oberkante der Blickrichtung folgt (WallCut) – eine Fläche ohne Stöße, keine Schnittebenen.
+    const joints = wallJoints(walls), zc = H * .5, pieces = [], wallH = w => w.h == null || w.h === '' ? H : clamp(num(w.h, H), .05, 6), sideOf = c => c ? mat('wcol:' + c, () => std(c, { roughness: .9 })) : sideM;
+    this.net = null; this.netM = null; this.opNet = new Map(); const ow = new Map();
+    if (this.half) {
+      const isOut = this.only ? () => true : outsideMap(fl.rooms.filter(r => r.floor !== 'outdoor' && r.points.length >= 3 && !(r.edge_style || []).includes('rail') && !/balk|balcon|terras/i.test((r.id || '') + ' ' + (r.name || ''))).map(r => r.points)), O = [];
+      walls.forEach(w => {
+        if (w.kind === 'rail' || !isOuter(w)) return; const fr = wallFrame(w, joints.ends.get(w)); if (fr.L < .02) return; const a = fr.mid(0), n = [-fr.u[1], fr.u[0]], e = fr.t / 2 + .3;
+        if ([1, -1].every(sg => [.1, .3, .5, .7, .9].filter(q => { const m = fr.mid(fr.L * q); return isOut([m[0] + n[0] * e * sg, m[1] + n[1] * e * sg]); }).length < 3)) return;
+        ow.set(w, O.length); O.push({ a, u: fr.u, L: fr.L, t: fr.t });
+      });
+      this.net = new WallCut(O, !this.only); ow.forEach((i, w) => { if (O[i].off) ow.delete(w); });
+    }
     const core = [];   // unsichtbarer Kern im Wandinneren: wirft nur Schatten, dichtet Raumecken gegen durchfallendes Licht ab
     const coreOf = (P, z0, z1) => {
-      const f = Math.min(.4, .03 / (dist(P[0], P[3]) || 1)), mix = (a, b) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], C = [mix(P[0], P[3]), mix(P[1], P[2]), mix(P[2], P[1]), mix(P[3], P[0])], t = z1 - .03;
+      const f = Math.min(.4, .1 / (dist(P[0], P[3]) || 1)), mix = (a, b) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], C = [mix(P[0], P[3]), mix(P[1], P[2]), mix(P[2], P[1]), mix(P[3], P[0])], t = z1 - .03;
+      if (C.reduce((a, p, k) => { const r = C[(k + 1) % 4]; return a + p[0] * r[1] - r[0] * p[1]; }, 0) > 0) C.reverse();   // Umlauf einheitlich: nur die lichtabgewandte Seite wirft Schatten (sonst Streifen auf der Wand)
       const quad = (a, b, c, d) => core.push(...a, ...b, ...c, ...a, ...c, ...d), v = (p, z) => [p[0], z, p[1]];
       if (t > z0) { C.forEach((p, i) => { const q = C[(i + 1) % 4]; quad(v(p, z0), v(q, z0), v(q, t), v(p, t)); }); quad(...C.map(p => v(p, t))); }
     };
-    const piece = (g, P, z0, z1, side) => {
-      const lo = z0 <= .001 ? -.06 : z0; g.pieces.push({ P, z0: lo, z1, side });
-      this.occ.push(prism(P, lo, z1, sideM));   // nur für die Sichtprüfung der Symbole, wird nicht gezeichnet
-      if (this.half && z0 <= .001 && z1 > H * .5 + .01) mkLid(P, z1, g.wc);
+    const full = [], piece = (i, P, z0, z1, side, wedge) => {
+      const lo = z0 <= .001 ? -.06 : z0; full.push({ P, z0: lo, z1, side });
+      const oc = prism(P, lo, z1, sideM); oc.userData.ow = i; this.occ.push(oc);   // nur für die Sichtprüfung der Symbole, wird nicht gezeichnet
+      if (!this.half) return; if (i == null) { if (lo < zc - .001) pieces.push({ P, z0: lo, z1: Math.min(z1, zc), side }); return; }
+      pieces.push({ P, z0: lo, z1, side: side.map(q => ({ ...q, ow: i })), ow: i, wedge, noTop: z1 > zc + .001, noBot: lo > zc });
     };
     walls.forEach(w => {
       if (w.kind === 'rail') return this._rail(w, sty, fl.rooms.find(r => r.id === w.rid) || {});
-      const wOut = isOuter(w), wc = this.half && wOut && w.a && w.b ? cutOf(w) : null, gk = !this.half ? 'all' : wc ? wc.id : wOut ? 'out' : 'in';
-      if (!WG.has(gk)) WG.set(gk, { pieces: [], wc, inner: gk === 'in' }); const g = WG.get(gk); grpOf.set(w, g);
+      const oi = ow.get(w);
       const Hw = wallH(w), fr = wallFrame(w, joints.ends.get(w)), holes = wallHoles(fr, fl.openings), free = w.kind === 'free', col = w.col || '';
-      const solid = (s0, s1, z0, z1) => { if (s1 - s0 > .004 && z1 - z0 > .004) { const sd = { col, free }; coreOf(fr.quad(s0, s1), Math.max(0, z0), z1); piece(g, fr.quad(s0, s1), z0, z1, [sd, { col, free, jamb: s1 < fr.L - .001 }, sd, { col, free, jamb: s0 > .001 }]); } };
+      const solid = (s0, s1, z0, z1) => { if (s1 - s0 > .004 && z1 - z0 > .004) { const sd = { col, free }; coreOf(fr.quad(s0, s1), z0 <= .001 ? -.3 : z0, z1); piece(oi, fr.quad(s0, s1), z0, z1, [sd, { col, free, jamb: s1 < fr.L - .001 }, sd, { col, free, jamb: s0 > .001 }]); } };
       let cur = 0;
       holes.forEach(hh => {
-        if (!this.opH.has(hh.k)) this.opH.set(hh.k, Hw);
+        if (!this.opH.has(hh.k)) this.opH.set(hh.k, Hw); if (oi != null && !this.opNet.has(hh.k)) this.opNet.set(hh.k, { i: oi, s0: hh.s0, s1: hh.s1 });
         if (hh.s0 > cur) solid(cur, hh.s0, 0, Hw);
         const [z0, z1] = opRange(hh.op, Hw), a = Math.max(cur, hh.s0);
         solid(a, hh.s1, 0, z0); solid(a, hh.s1, z1, Hw);
@@ -565,23 +632,28 @@ export class Twin3D {
     });
     joints.wedges.forEach(({ P, w1, w2 }) => {
       const s1 = { col: w1.col || '', free: w1.kind === 'free' }, s2 = { col: w2.col || '', free: w2.kind === 'free' };
-      new Set([grpOf.get(w1), grpOf.get(w2)]).forEach(g => g && piece(g, P, 0, Math.min(wallH(w1), wallH(w2)), [s1, s1, s2, s2]));
+      piece(ow.get(w1) ?? ow.get(w2), P, 0, Math.min(wallH(w1), wallH(w2)), [s1, s1, s2, s2], true);
     });
-    WG.forEach(g => {
-      if (!g.pieces.length) return;
-      const faces = mergeWalls(g.pieces);
-      wallMesh(g.pieces, faces, capM, sideOf, H).forEach(o => { o.userData.cut = 'wall'; if (g.inner) o.userData.bldCut = true; if (g.wc) o.userData.wc = g.wc; o.name = 'walls'; R.add(o); });
+    this.cutHi = full.reduce((v, o) => Math.max(v, o.z1), H);
+    if (full.length) {
+      const all = mergeWalls(full), faces = this.half ? mergeWalls(pieces, zc) : all, add = o => { o.name = 'walls'; R.add(o); };
+      if (!this.half) wallMesh(full, all, capM, sideOf, H).forEach(add);
+      else {
+        wallMesh(pieces, faces.filter(f => f.ow == null || f.z0 < zc - .001), capM, sideOf, zc).forEach(o => { o.castShadow = false; add(o); });
+        this.netM = [false, true].map(tops => cutMesh(this.net, pieces, faces, zc, capM, sideOf, tops)).filter(Boolean); this.netM.forEach(o => R.add(o));
+        // Licht und Schatten rechnen weiter mit ganzen Wänden: unsichtbarer voller Körper wirft den Schatten
+        const sm = mat('wallshadow', () => new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.BackSide })); wallMesh(full, all, sm, () => sm, H).forEach(o => { o.receiveShadow = false; R.add(o); });
+      }
       // Fußleisten auch an Einzelwänden (Raumwände haben ihre schon), nicht in Türlaibungen
-      if (sty.skirting_off) return;
-      const skH = clamp(num(sty.skirting_h, .06), .02, .2), skT = .014, low = faces.filter(f => f.z0 < .001 && f.z1 > -.001 || f.z0 <= 0 && f.z1 >= skH), jk = new Set(low.filter(f => f.jamb).flatMap(f => [f.a.join(), f.b.join()]));
+      const skH = clamp(num(sty.skirting_h, .06), .02, .2), skT = .014, low = sty.skirting_off ? [] : all.filter(f => f.z0 < .001 && f.z1 > -.001 || f.z0 <= 0 && f.z1 >= skH), jk = new Set(low.filter(f => f.jamb).flatMap(f => [f.a.join(), f.b.join()]));
       low.forEach(f => {
         if (!f.free || f.jamb || f.z1 < skH) return; const L = dist(f.a, f.b), m = [(f.a[0] + f.b[0]) / 2, (f.a[1] + f.b[1]) / 2], r = G.roomAt(fl, [m[0] + f.n[0] * .03, m[1] + f.n[1] * .03]); if (!r || r.floor === 'outdoor' || r.no_skirting) return;
         const col = r.skirt_color || sty.skirting || '#efece6', u = [(f.b[0] - f.a[0]) / L, (f.b[1] - f.a[1]) / L], x0 = jk.has(f.a.join()) ? 0 : skT, x1 = jk.has(f.b.join()) ? 0 : skT, s = (L + x1 - x0) / 2;
         const b = new THREE.Mesh(new THREE.BoxGeometry(L + x0 + x1, skH, skT), mat('skirt:' + col, () => std(col, { roughness: .45 })));
         b.position.set(f.a[0] + u[0] * s + f.n[0] * skT / 2, fy + skH / 2, f.a[1] + u[1] * s + f.n[1] * skT / 2); b.rotation.y = -Math.atan2(u[1], u[0]); b.receiveShadow = true; R.add(b);
       });
-    });
-    if (core.length) { const cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.Float32BufferAttribute(core, 3)); const cm = new THREE.Mesh(cg, mat('wallcore', () => new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }))); cm.castShadow = true; R.add(cm); }
+    }
+    if (core.length) { const cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.Float32BufferAttribute(core, 3)); const cm = new THREE.Mesh(cg, mat('wallcore', () => new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.BackSide }))); cm.castShadow = true; R.add(cm); }
     this._dimEls = null;
     // Gebäude: Nachbarwohnungen, Treppenhaus, Nachbarhaus, Dächer
     this._building(H); OUT.position.y = -(this.bldE || 0);
@@ -591,7 +663,7 @@ export class Twin3D {
       fl.rooms.forEach(r => { if (r.points.length < 3 || r.floor === 'outdoor') return; const hc = Math.max(H, ...(r.edge_height || []).filter(v => v != null).map(Number)); const c = prism(r.points, hc, hc + .06, cm, true); c.receiveShadow = false; R.add(c); });
     }
     // Fenster & Türen
-    fl.openings.forEach((op, k) => this._opening(op, k, walls, this.opH.get(k) ?? H));
+    fl.openings.forEach((op, k) => { const n = R.children.length; this._opening(op, k, walls, this.opH.get(k) ?? H); if (this.half && !this.opNet.has(k)) this.opNet.set(k, { x: num(op.x), y: num(op.y) }); if (this.opNet.has(k)) R.children.slice(n).forEach(o => { o.userData.opk = k; }); });
     // Streulicht je Raum(-gruppe): weiches Füll-Licht in Raummitte, an sobald dort eine Leuchte brennt
     const grps = new Map();
     fl.rooms.forEach(r => { if (r.points.length < 3 || r.floor === 'outdoor') return; const k = G.roomGrp(r), o = grps.get(k) || { pts: [], area: 0 }; o.pts.push(...r.points); o.area += Math.abs(r.points.reduce((s0, p, i) => { const q = r.points[(i + 1) % r.points.length]; return s0 + p[0] * q[1] - q[0] * p[1]; }, 0) / 2); if (!r.part_of) o.main = r; grps.set(k, o); });
@@ -640,10 +712,11 @@ export class Twin3D {
       const planes = [flat, plane, floor], planesB = [flat, floor];
       // Schnittflächen geschlossen zeigen: Innenseiten der aufgeschnittenen Wände in Wandkopf-Farbe
       const capF = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  if (!gl_FrontFacing) gl_FragColor = vec4(0.27, 0.282, 0.31, 1.0);'); };
-      const cl = (m, wall, bc, wc) => { const k = m.uuid + (wall ? 'w' : '') + (bc ? 'b' : '') + (wc ? wc.id : ''); if (!cm.has(k)) { const c = m.clone(); c.clippingPlanes = wc ? [flat, wc.pl, floor] : bc ? planesB : planes; c.clipIntersection = true; c.clipShadows = false; if (wall) { c.side = THREE.DoubleSide; c.shadowSide = THREE.BackSide; c.onBeforeCompile = capF; c.customProgramCacheKey = () => 'wallcap'; } cm.set(k, c); } return cm.get(k); };
-      const mark = o => { if (!o.isMesh || o.material === FLAME_M) return; const w = o.userData.cut === 'wall', bc = !!o.userData.bldCut, wc = o.userData.wc; o.material = Array.isArray(o.material) ? o.material.map(m => cl(m, w, bc, wc)) : cl(o.material, w, bc, wc); };
-      R.traverse(o => { if (o.userData.cut) mark(o); else if (o.userData.cutAll) o.traverse(mark); });
-      this._clipUpd();
+      const cl = (m, wall, bc, q) => { const k = m.uuid + (wall ? 'w' : '') + (bc ? 'b' : '') + (q ? 'o' + q.id : ''); if (!cm.has(k)) { const c = m.clone(); c.clippingPlanes = q ? [flat, q.pl, floor] : bc ? planesB : planes; c.clipIntersection = true; c.clipShadows = false; if (wall) { c.side = THREE.DoubleSide; c.shadowSide = THREE.BackSide; c.onBeforeCompile = capF; c.customProgramCacheKey = () => 'wallcap'; } cm.set(k, c); } return cm.get(k); };
+      this.opNet.forEach((q, k) => { q.id = k; q.pl = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e4); });   // Außenwand: folgt der Schnittkante der Wand; Innenwand: waagerecht, hinter der Bildmitte ganz
+      const mark = (o, op) => { if (!o.isMesh || o.material === FLAME_M) return; const w = o.userData.cut === 'wall', bc = !!o.userData.bldCut; o.material = Array.isArray(o.material) ? o.material.map(m => cl(m, w, bc, op)) : cl(o.material, w, bc, op); };
+      R.traverse(o => { if (o.userData.cut) mark(o); else if (o.userData.cutAll) { const op = this.opNet.get(o.userData.opk); o.traverse(c => mark(c, op)); } });
+      this._cutKey = null; this._clipUpd();
     }
     // Sonne: Schattenbereich um den Plan
     const sc = this.sun.shadow.camera, ext = span / 2 + 3 + (this.bldE ? 14 : 0); sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = .5; sc.far = span * 3 + 60; sc.updateProjectionMatrix();
@@ -1007,39 +1080,13 @@ export class Twin3D {
   }
   _clipUpd() {
     if (!this.half || !this.clip) return;
-    // Innenwände immer halb. Außenwände: der Schnitt wandert mit der Blickrichtung und läuft auf JEDER Außenwand
-    // genau unter 45° (Steigung entlang der Wand = 1), ansteigend nach hinten; Beginn dort, wo die Wand die
-    // Bildmitte (quer zur Blickrichtung) kreuzt. Hinter der Mitte quer liegende Wände sind damit ganz zu sehen.
-    const WC = this.wallCuts || [], flatAll = () => { this.clip.normal.set(0, -1, 0); this.clip.constant = this.cutH; WC.forEach(w => { w.pl.normal.set(0, -1, 0); w.pl.constant = this.cutH; }); this._lidUpd(); };
-    if (this.cutMode === 'halb' || this.cutMode === 'half' || this.cutMode === 'flach') return flatAll();
-    const t = this.controls.target, c = this.camera.position, dx = t.x - c.x, dz = t.z - c.z, L = Math.hypot(dx, dz);
-    if (L < .05) return flatAll();
-    const fx = dx / L, fz = dz / L, k = Math.SQRT1_2, ch = this.cutH;
-    this.clip.normal.set(fx * k, -k, fz * k); this.clip.constant = (ch - (t.x * fx + t.z * fz)) * k;   // Öffnungen/Möbel
-    WC.forEach(w => {
-      const uf = w.u[0] * fx + w.u[1] * fz, behind = (w.a[0] - t.x) * fx + (w.a[1] - t.z) * fz;
-      if (Math.abs(uf) < 1e-4) {   // quer zur Blickrichtung: hinter der Mitte ganz, davor halb
-        w.pl.normal.set(0, -1, 0); w.pl.constant = behind > 0 ? 1e4 : ch; return;
-      }
-      const sg = uf > 0 ? 1 : -1, gx = sg * w.u[0], gz = sg * w.u[1];
-      const s0 = -behind / uf;                                   // Stelle auf der Wand (ab a) in Höhe der Bildmitte
-      const gp0 = sg * (w.u[0] * w.a[0] + w.u[1] * w.a[1] + s0);  // g · p0
-      w.pl.normal.set(gx * k, -k, gz * k); w.pl.constant = (ch - gp0) * k;   // y ≤ halbe Höhe + g·(p − p0)
-    });
-    this._lidUpd();
-  }
-  // Deckel auf die aktuelle Schnitthöhe legen: max(halbe Höhe, 45°-Schnitt der Wand), knapp unter der Wandoberkante
-  _lidUpd() {
-    const ch = this.cutH, k = Math.SQRT1_2;
-    (this.lids || []).forEach(l => {
-      const pos = l.g.attributes.position, pl = l.wc && l.wc.pl;
-      l.P.forEach((p, i) => {
-        let y = ch;
-        if (pl) { const n = pl.normal; if (n.y > -.999) y = Math.max(ch, (n.x * p[0] + n.z * p[1] + pl.constant) / -n.y); }   // Ebene: n·x + c = 0
-        pos.setXYZ(i, p[0], Math.min(y, l.z1 - .003), p[1]);
-      });
-      pos.needsUpdate = true; l.g.computeVertexNormals(); l.g.computeBoundingSphere();
-    });
+    // Innenwände immer halb. Außenwände: die Oberkante wandert mit der Blickrichtung, steigt auf jeder Außenwand unter 45°
+    // nach hinten an (Beginn dort, wo die Wand die Bildmitte quer zur Blickrichtung kreuzt) und läuft über Ecken durch.
+    const t = this.controls.target, c = this.camera.position, dx = t.x - c.x, dz = t.z - c.z, L = Math.hypot(dx, dz), ch = this.cutH, f = /^(halb|half|flach)$/.test(this.cutMode) || L < .05 ? null : [dx / L, dz / L];
+    const key = f ? [f[0], f[1], t.x, t.z].map(v => v.toFixed(4)).join() : 'flat'; if (key === this._cutKey) return; this._cutKey = key;
+    const k = Math.SQRT1_2; if (f) { this.clip.normal.set(f[0] * k, -k, f[1] * k); this.clip.constant = (ch - (t.x * f[0] + t.z * f[1])) * k; } else { this.clip.normal.set(0, -1, 0); this.clip.constant = ch; }   // Möbel, Innentüren
+    if (!this.net) return; this.net.set(f, [t.x, t.z], ch, this.cutHi); (this.netM || []).forEach(o => o.userData.update());
+    this.opNet.forEach(q => { if (!q.pl) return; if (q.i == null) { q.pl.normal.set(0, -1, 0); q.pl.constant = f ? clamp(ch + (q.x - t.x) * f[0] + (q.y - t.z) * f[1], ch, this.cutHi) : ch; return; } const w = this.net.O[q.i], h0 = this.net.h(q.i, q.s0), h1 = this.net.h(q.i, q.s1), g = (h1 - h0) / Math.max(.01, q.s1 - q.s0), n = Math.hypot(1, g); q.pl.normal.set(w.u[0] * g / n, -1 / n, w.u[1] * g / n); q.pl.constant = (h0 - g * (q.s0 + w.a[0] * w.u[0] + w.a[1] * w.u[1])) / n; });
   }
   render() {
     if (!this.size[0]) return;
@@ -1056,7 +1103,7 @@ export class Twin3D {
     this._hits = this._hits || []; this._hits.length = 0;
     ray.intersectObjects(this.occ, false, this._hits);
     if (!this.half || !this.clip) return this._hits.length > 0;
-    return this._hits.some(h => h.point.y <= .35 || this.clip.distanceToPoint(h.point) >= 0 || (this.clipFlat ? this.clipFlat.distanceToPoint(h.point) >= 0 : false));
+    return this._hits.some(h => { const i = h.object.userData.ow, w = i != null && this.net && this.net.O[i]; return h.point.y <= (w ? this.net.h(i, (h.point.x - w.a[0]) * w.u[0] + (h.point.z - w.a[1]) * w.u[1]) : this.cutH); });
   }
   // HTML-Symbole (Räume, Geräte, Kürzel) an die projizierten 3D-Positionen setzen
   place() {

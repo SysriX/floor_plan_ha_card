@@ -6,7 +6,7 @@
  * Alle Koordinaten in METERN (x nach rechts, y nach unten).
  */
 (() => {
-const VERSION = '2.38.0-beta.1';
+const VERSION = '2.39.0-beta.1';
 // Ablageort dieser Datei (für das nachgeladene 3D-Modul home-twin-3d.js + vendor/three.js daneben)
 const BASE = (() => {
   const dir = s => String(s).replace(/[?#].*$/, '').replace(/[^/]*$/, '');

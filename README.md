@@ -26,7 +26,7 @@ Draw floors, rooms, walls, windows/doors, outdoor areas and furniture in the bui
 show named **cut-outs** of the same plan, so a change to the plan applies everywhere at once.
 
 - Card types: `custom:home-twin-card` and `custom:haus-grundriss` (same card, old name kept for compatibility)
-- Version: 2.38.0-beta.1 (3D module `home-twin-3d.js` 2.13.0-beta.1)
+- Version: 2.39.0-beta.1 (3D module `home-twin-3d.js` 2.14.0-beta.1)
 - UI language: German (English translation not yet available). Option names are German and kept for compatibility.
 
 > Built for the author's own home. All coordinates are in meters (x to the right, y down).
@@ -44,6 +44,7 @@ show named **cut-outs** of the same plan, so a change to the plan applies everyw
 - Floor below shown translucently in the editor for orientation, alignment and scale,
   see [Showing the floor below](#showing-the-floor-below).
 - 3D view merges room walls and free walls into one continuous wall body: mitred corners, closed gaps, no seams.
+  With cut walls, the top edge runs continuously around corners at 45° and follows the viewing direction.
 - Residential units and parties: assign rooms to units, show other units as glass outline or hide them.
 - Export/import of the whole house, a floor, a unit or a single room as JSON.
 - PC workplaces with monitors, case and peripherals, status and actions.
