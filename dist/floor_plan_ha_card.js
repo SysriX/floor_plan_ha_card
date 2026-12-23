@@ -6,7 +6,7 @@
  * Alle Koordinaten in METERN (x nach rechts, y nach unten).
  */
 (() => {
-const VERSION = '2.36.0-beta.1';
+const VERSION = '2.37.0-beta.1';
 // Ablageort dieser Datei (für das nachgeladene 3D-Modul home-twin-3d.js + vendor/three.js daneben)
 const BASE = (() => {
   const dir = s => String(s).replace(/[?#].*$/, '').replace(/[^/]*$/, '');
@@ -357,6 +357,27 @@ const pcSvg = (d, st) => {
 };
 // ---------------------------------------------------------------- Vorlage (Hintergrundplan zum Nachzeichnen)
 let TPL_ON = (() => { try { return localStorage.getItem('haus-grundriss:vorlage') !== '0'; } catch (e) { return true; } })();
+// Ebene darunter: andere Etage durchscheinend im Editor (Orientierung, Ausrichtung, Maßstab) – nur Anzeige in diesem Browser
+const UNDER = (() => { const d = { on: true, opacity: .45, tpl: false, ref: {} }; try { return Object.assign(d, JSON.parse(localStorage.getItem('haus-grundriss:ebene-darunter') || '{}')); } catch (e) { return d; } })();
+const underSave = () => { try { localStorage.setItem('haus-grundriss:ebene-darunter', JSON.stringify(UNDER)); } catch (e) { /* egal */ } };
+// Bezugs-Etage: gewählte Etage oder automatisch die nächsttiefere
+const underFloor = (P, fl) => P.floors.find(f => f !== fl && f.id === UNDER.ref[fl.id]) || P.floors.filter(f => f.level < fl.level).sort((a, b) => b.level - a.level)[0] || null;
+const underPts = f => [...f.rooms.flatMap(r => r.points), ...f.walls.flatMap(w => [w.a, w.b])];
+const underSvg = (P, f, u) => {
+  const C = '#ffb347', pt = p => p.map(v => v.toFixed(3)).join(' '); let s = '';
+  if (UNDER.tpl && f.template) s += tplSvg(f.template, u);
+  let d = '', o = '', t = '';
+  floorWalls(f, P.wall).forEach(w => {
+    if (w.kind === 'rail') { o += `<path d="M${pt(w.a)}L${pt(w.b)}" stroke-width=".04" fill="none"/>`; return; }
+    let q = w.kind === 'ext' && w.poly; if (!q) { const L = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]) || 1, x = -(w.b[1] - w.a[1]) / L * w.t / 2, y = (w.b[0] - w.a[0]) / L * w.t / 2; q = [[w.a[0] + x, w.a[1] + y], [w.b[0] + x, w.b[1] + y], [w.b[0] - x, w.b[1] - y], [w.a[0] - x, w.a[1] - y]]; }
+    if (q.reduce((a, p, i) => { const n = q[(i + 1) % q.length]; return a + p[0] * n[1] - n[0] * p[1]; }, 0) < 0) q = [...q].reverse();   // gleicher Umlaufsinn → Überlappungen bleiben gefüllt
+    d += `M${q.map(pt).join('L')}Z`;
+  });
+  f.openings.forEach(x => { o += `<path transform="translate(${num(x.x)} ${num(x.y)}) rotate(${num(x.rotate)})" d="M${-x.length / 2} 0H${x.length / 2}" stroke="${x.type === 'window' ? '#9cd8ff' : '#fff1dc'}" stroke-width=".05" fill="none"/>`; });
+  f.furniture.forEach(m => { if (/trepp|stair/i.test((m.symbol || '') + ' ' + (m.name || ''))) o += furnSvg(m, 0, false); });
+  f.rooms.forEach(r => { if (r.points.length < 3 || r.part_of || !r.name) return; const n = r.points.length, a = r.points.reduce((z, p) => [z[0] + p[0] / n, z[1] + p[1] / n], [0, 0]); t += `<text x="${a[0].toFixed(2)}" y="${a[1].toFixed(2)}" text-anchor="middle" font-size=".22" font-family="Rajdhani,sans-serif" fill="${C}">${esc(r.name)}</text>`; });
+  return `<g opacity="${clamp(num(UNDER.opacity, .45), .05, 1)}" pointer-events="none">${s}<path d="${d}" fill="${C}" fill-opacity=".8" fill-rule="nonzero"/><g stroke="${C}">${o}</g>${t}</g>`;
+};
 // Plan-Bild in Linien umwandeln: heller Hintergrund wird durchsichtig, dunkle Linien werden hell (für den dunklen Editor)
 const tplLines = cv => {
   const g = cv.getContext('2d'), im = g.getImageData(0, 0, cv.width, cv.height), d = im.data;
@@ -2219,9 +2240,9 @@ class HausGrundriss extends HTMLElement {
     root.innerHTML = `<style>${CSS}</style><div class="hp" style="height:${this.style.height ? '100%' : '80vh'}"><div class="ed">
       <div class="tb"><div class="grp">${floors.map(f => `<button class="btn ${f === fl ? 'on' : ''}" data-fl="${esc(f.id)}">${esc(f.name)}</button>`).join('')}<button class="btn" data-a="addfl" title="Etage hinzufügen">+</button></div>
       <div class="grp">${tools.map(([k, n]) => `<button class="btn ${this._tool === k ? 'on' : ''}" data-tool="${k}">${n}</button>`).join('')}</div>
-      <div class="grp"><button class="btn" data-a="undo" title="Strg+Z">↶</button><button class="btn" data-a="redo" title="Strg+Y">↷</button><button class="btn" data-a="fit" title="Alles zeigen">⤢</button>${P.floors.some(f => f.template) ? `<button class="btn ${TPL_ON ? 'on' : ''}" data-a="tpltoggle" title="Vorlagen (Hintergrundpläne) im Editor ein-/ausblenden – aus spart Rechenleistung">🗺</button>` : ''}<button class="btn ${this._vAll ? '' : 'on'}" data-a="vtoggle" title="Ausschnitte im Editor ein-/ausblenden (nur Anzeige)">⬚ ${this._vAll ? 'aus' : 'an'}</button></div>
+      <div class="grp"><button class="btn" data-a="undo" title="Strg+Z">↶</button><button class="btn" data-a="redo" title="Strg+Y">↷</button><button class="btn" data-a="fit" title="Alles zeigen">⤢</button>${P.floors.some(f => f.template) ? `<button class="btn ${TPL_ON ? 'on' : ''}" data-a="tpltoggle" title="Vorlagen (Hintergrundpläne) im Editor ein-/ausblenden – aus spart Rechenleistung">🗺</button>` : ''}${underFloor(P, fl) ? `<button class="btn ${UNDER.on ? 'on' : ''}" data-a="undertoggle" title="${esc(underFloor(P, fl).name)} durchscheinend anzeigen (Orientierung, Ausrichtung, Maßstab)">🧅 ${esc(underFloor(P, fl).name)}</button>` : ''}<button class="btn ${this._vAll ? '' : 'on'}" data-a="vtoggle" title="Ausschnitte im Editor ein-/ausblenden (nur Anzeige)">⬚ ${this._vAll ? 'aus' : 'an'}</button></div>
       <span class="sp"></span><span id="srcst" style="font-size:12px;letter-spacing:.04em;white-space:nowrap"></span><button class="btn" data-a="yaml">YAML</button><button class="btn ${this._dirty ? 'dirty' : ''}" data-a="save" id="save">💾 Speichern</button><button class="btn" data-a="close">✕ Fertig</button></div>
-      <div class="edm"><div class="cv" id="cv"><svg id="esvg" preserveAspectRatio="xMidYMid meet"><g id="eg"></g><g id="et"></g><g id="eo"></g></svg><div class="mk" id="emk"></div><div class="hint" id="hint"></div></div><div class="side" id="side"></div></div></div><div id="modal"></div></div>`;
+      <div class="edm"><div class="cv" id="cv"><svg id="esvg" preserveAspectRatio="xMidYMid meet"><g id="eg"></g><g id="eu"></g><g id="et"></g><g id="eo"></g></svg><div class="mk" id="emk"></div><div class="hint" id="hint"></div></div><div class="side" id="side"></div></div></div><div id="modal"></div></div>`;
     this._edStatus();
     const hp = root.querySelector('.hp');
     hp.addEventListener('click', e => this._edClick(e));
@@ -2240,6 +2261,7 @@ class HausGrundriss extends HTMLElement {
     const fl = this._fl(), cv = this.shadowRoot.getElementById('cv'), empty = !fl.rooms.length && !fl.walls.length;
     let bb = floorBBox(this._plan, fl);
     if (fl.template && TPL_ON) { const t = tplBBox(fl.template); bb = empty ? t : [Math.min(bb[0], t[0]), Math.min(bb[1], t[1]), Math.max(bb[2], t[2]), Math.max(bb[3], t[3])]; }
+    const uf = UNDER.on && underFloor(this._plan, fl); if (uf && underPts(uf).length) { const t = floorBBox(this._plan, uf); bb = empty && !(fl.template && TPL_ON) ? t : [Math.min(bb[0], t[0]), Math.min(bb[1], t[1]), Math.max(bb[2], t[2]), Math.max(bb[3], t[3])]; }
     const w = bb[2] - bb[0] + 1, h = bb[3] - bb[1] + 1, cw = (cv && cv.clientWidth) || 800, ch = (cv && cv.clientHeight) || 500, k = Math.max(w / cw, h / ch);
     this._vb = [(bb[0] + bb[2]) / 2 - cw * k / 2, (bb[1] + bb[3]) / 2 - ch * k / 2, cw * k, ch * k];
   }
@@ -2261,19 +2283,21 @@ class HausGrundriss extends HTMLElement {
     root.getElementById('eg').innerHTML = grid + floorSvg(P, fl, this._hass, this._u, true, null, (() => { const b = bldOf(P, this._cfg); return b ? { b, st: num(b.own, 0) } : null; })());
     // Vorlage nur neu setzen, wenn sie sich geändert hat (großes Bild, sonst ruckelt jede Mausbewegung)
     const et = root.getElementById('et'), ts = fl.template && TPL_ON ? tplSvg(fl.template, this._u) : ''; if (et._s !== ts) { et._s = ts; et.innerHTML = ts; }
+    const uf = UNDER.on && underFloor(P, fl), eu = root.getElementById('eu'), us = uf ? underSvg(P, uf, this._u) : ''; if (eu._s !== us) { eu._s = us; eu.innerHTML = us; }
     root.getElementById('eo').innerHTML = this._overlay(fl, ppm);
     // Geräte als HTML-Marker (Pixelposition über Bildschirm-Matrix)
     const m = svg.getScreenCTM(), cr = cv.getBoundingClientRect(), st = (this._hass && this._hass.states) || {};
     let mk = '';
     if (m) mk = this._markers(fl, { pos: (x, y) => `left:${(m.a * x + m.c * y + m.e - cr.left).toFixed(1)}px;top:${(m.b * x + m.d * y + m.f - cr.top).toFixed(1)}px`, inside: () => true, rot: 0 }, true, st, true);
     const emk = root.getElementById('emk'); emk.innerHTML = mk; emk.style.setProperty('--mz', num((P.style || {}).scale, 1)); emk.style.setProperty('--rz', num((P.style || {}).room_scale, 1));
-    const hints = { tplcal: 'Maßstab: zwei Punkte der Vorlage antippen, deren echten Abstand du kennst', tplmove: 'Verschieben: erst Punkt in der Vorlage, dann Zielstelle im Plan antippen', unitasg: 'Räume antippen = der gewählten Wohneinheit zuordnen (nochmal = entfernen) · Knopf 🖌 erneut = fertig', sel: 'Ziehen = verschieben · leere Fläche ziehen = Ansicht schieben · Mausrad = Zoom · Doppelklick auf Raumkante = Punkt einfügen', rect: 'Rechteck aufziehen = neuer Raum', poly: 'Punkte klicken · auf ersten Punkt / Doppelklick / Enter = fertig · Esc = abbrechen', area: `${(AREATYPES[this._newArea] || AREATYPES.lawn)[0]}: Punkte klicken · auf ersten Punkt / Doppelklick / Enter = fertig · Esc = abbrechen (Art rechts wählen)`, aline: `${(AREATYPES[this._newArea] || AREATYPES.lawn)[0]} als Linie: Punkte klicken · Doppelklick / Enter = fertig · Esc = abbrechen (Art rechts wählen)`, wall: 'Klick = Start, weitere Klicks = Wandzug · Doppelklick / Esc = fertig', door: 'Klick an eine Wand = Tür setzen (öffnet zur Klickseite)', passage: 'Klick an eine Wand = Durchgang (Türrahmen ohne Tür) setzen', window: 'Klick an eine Wand = Fenster setzen', dev: `Klick = ${TYPES[this._newDev]} setzen (Typ rechts wählen)`, furn: `Klick = ${(FURN[this._newSym] || ['Bild'])[0]} setzen (rechts wählen)`, view: 'Rechteck aufziehen = neuer Ausschnitt für ein Raum-Tablet' };
+    const hints = { tplalign: ['Ausrichten 1/4: markante Ecke in der VORLAGE antippen (z. B. Hausecke)', 'Ausrichten 2/4: dieselbe Ecke in der EBENE DARUNTER antippen', 'Ausrichten 3/4: zweite, weit entfernte Ecke in der VORLAGE antippen', 'Ausrichten 4/4: dieselbe Ecke in der EBENE DARUNTER antippen'][(this._tplA || []).length], tplcal: 'Maßstab: zwei Punkte der Vorlage antippen, deren echten Abstand du kennst', tplmove: 'Verschieben: erst Punkt in der Vorlage, dann Zielstelle im Plan antippen', unitasg: 'Räume antippen = der gewählten Wohneinheit zuordnen (nochmal = entfernen) · Knopf 🖌 erneut = fertig', sel: 'Ziehen = verschieben · leere Fläche ziehen = Ansicht schieben · Mausrad = Zoom · Doppelklick auf Raumkante = Punkt einfügen', rect: 'Rechteck aufziehen = neuer Raum', poly: 'Punkte klicken · auf ersten Punkt / Doppelklick / Enter = fertig · Esc = abbrechen', area: `${(AREATYPES[this._newArea] || AREATYPES.lawn)[0]}: Punkte klicken · auf ersten Punkt / Doppelklick / Enter = fertig · Esc = abbrechen (Art rechts wählen)`, aline: `${(AREATYPES[this._newArea] || AREATYPES.lawn)[0]} als Linie: Punkte klicken · Doppelklick / Enter = fertig · Esc = abbrechen (Art rechts wählen)`, wall: 'Klick = Start, weitere Klicks = Wandzug · Doppelklick / Esc = fertig', door: 'Klick an eine Wand = Tür setzen (öffnet zur Klickseite)', passage: 'Klick an eine Wand = Durchgang (Türrahmen ohne Tür) setzen', window: 'Klick an eine Wand = Fenster setzen', dev: `Klick = ${TYPES[this._newDev]} setzen (Typ rechts wählen)`, furn: `Klick = ${(FURN[this._newSym] || ['Bild'])[0]} setzen (rechts wählen)`, view: 'Rechteck aufziehen = neuer Ausschnitt für ein Raum-Tablet' };
     root.getElementById('hint').textContent = (hints[this._tool] || '') + (this._cur ? `   ·   ${this._cur[0].toFixed(2)} / ${this._cur[1].toFixed(2)} m` : '');
     const sv = root.getElementById('save'); if (sv) sv.classList.toggle('dirty', !!this._dirty);
   }
   _overlay(fl, ppm) {
     const px = v => v / ppm, P = this._plan, sel = this._sel || {};
     let o = '';
+    (this._tplA || []).forEach((p, i) => { o += `<g pointer-events="none"><circle cx="${p[0]}" cy="${p[1]}" r="${px(6)}" fill="none" stroke="${i % 2 ? '#ffb347' : '#4dc3ff'}" stroke-width="${px(2)}"/><text x="${p[0] + px(9)}" y="${p[1] - px(6)}" font-size="${px(13)}" fill="${i % 2 ? '#ffb347' : '#4dc3ff'}">${(i >> 1) + 1}</text></g>`; });
     // Ausschnitte
     P.views.filter(v => v.floor === fl.id && (!(this._vAll || (this._vHid && this._vHid.has(v.id))) || (sel.t === 'view' && P.views[sel.i] === v))).forEach((v, _) => {
       const k = P.views.indexOf(v), on = sel.t === 'view' && sel.i === k, col = on ? '#4dc3ff' : '#a36bff';
@@ -2379,6 +2403,8 @@ class HausGrundriss extends HTMLElement {
       fl.rooms.forEach((r, ri) => ri !== skipRoom && r.points.forEach(q => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < lim && (!best || d < best.d)) best = { d, q }; }));
       fl.walls.forEach(w => [w.a, w.b].forEach(q => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < lim && (!best || d < best.d)) best = { d, q }; }));
       (fl.areas || []).forEach((a, ai) => ai !== skipArea && a.points.forEach(q => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < lim && (!best || d < best.d)) best = { d, q }; }));
+      const uf = !best && UNDER.on && underFloor(this._plan, fl);   // eigene Ecken gehen vor, dann Ecken der Ebene darunter
+      if (uf) underPts(uf).forEach(q => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < lim && (!best || d < best.d)) best = { d, q }; });
       if (best) return [best.q[0], best.q[1]];
     }
     const g = this._plan.grid; return [r2(Math.round(p[0] / g) * g), r2(Math.round(p[1] / g) * g)];
@@ -2442,6 +2468,7 @@ class HausGrundriss extends HTMLElement {
       this._editRender(); return;
     }
     if (t === 'tplcal' || t === 'tplmove') { this._tplPick(t, w); return; }
+    if (t === 'tplalign') { this._tplAlign(w, e); return; }
     if (t === 'unitasg') { const r = fl.rooms.find(q => q.points.length >= 3 && pip(w, q.points)); if (r) { const R0 = r.part_of ? fl.rooms.find(x => x.id === r.part_of) || r : r; if (R0.unit === this._unitSel) delete R0.unit; else R0.unit = this._unitSel; this._commit(); this._editRender(); this._side(); } return; }
     const s = this._snap(w, false, e);
     if (t === 'rect' || t === 'view') { this._draft = { t, a: s, b: null }; return; }
@@ -2592,7 +2619,7 @@ class HausGrundriss extends HTMLElement {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); this._undo(e.shiftKey ? 1 : -1); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); this._undo(1); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && s) { e.preventDefault(); this._dup(); return; }
-    if (e.key === 'Escape') { this._draft = null; if (this._tool !== 'sel') this._tool = 'sel', this._editBuild(); else { this._sel = null; this._side(); this._editRender(); } return; }
+    if (e.key === 'Escape') { this._draft = null; this._tplA = null; this._tplP = null; if (this._tool !== 'sel') this._tool = 'sel', this._editBuild(); else { this._sel = null; this._side(); this._editRender(); } return; }
     if (e.key === 'Enter' && this._draft && this._draft.t === 'poly') { this._finishPoly(); return; }
     if ((e.key === 'Delete' || e.key === 'Backspace') && s) { e.preventDefault(); if (s.t === 'edge') this._setEdgeT(null); else if (s.t === 'vtx') this._delVtx(); else if (s.t === 'area' && s.j != null) this._delAVtx(); else this._del(); return; }
     if (e.key === 'Tab' && s && s.t === 'area' && s.j != null) { e.preventDefault(); const n = fl.areas[s.i].points.length; s.j = (s.j + (e.shiftKey ? n - 1 : 1)) % n; this._editRender(); this._side(); return; }
@@ -2666,8 +2693,8 @@ class HausGrundriss extends HTMLElement {
     const t = e.composedPath().find(n => n.dataset && (n.dataset.a || n.dataset.tool || n.dataset.fl || n.dataset.sel || n.dataset.dev || n.dataset.sym || n.dataset.area));
     if (!t) return;
     const P = this._plan, fl = this._fl();
-    if (t.dataset.fl) { this._floor = t.dataset.fl; this._sel = null; this._draft = null; this._vbOk = false; this._editBuild(); return; }
-    if (t.dataset.tool) { this._tool = t.dataset.tool; this._draft = null; if (this._tool === 'aline' && this._newArea === 'lawn') this._newArea = 'paving'; if (this._tool !== 'sel') this._sel = null; this._editBuild(); return; }
+    if (t.dataset.fl) { this._floor = t.dataset.fl; this._tplA = null; this._tplP = null; this._sel = null; this._draft = null; this._vbOk = false; this._editBuild(); return; }
+    if (t.dataset.tool) { this._tool = t.dataset.tool; this._tplA = null; this._tplP = null; this._draft = null; if (this._tool === 'aline' && this._newArea === 'lawn') this._newArea = 'paving'; if (this._tool !== 'sel') this._sel = null; this._editBuild(); return; }
     if (t.dataset.area) { this._newArea = t.dataset.area; if (this._tool !== 'area' && this._tool !== 'aline') this._tool = 'area'; this._draft = null; this._editBuild(); return; }
     if (t.dataset.sel) { const [ty, i, j] = t.dataset.sel.split(':'); this._sel = ty === 'edge' || ty === 'vtx' ? { t: ty, i: +i, j: +j } : ty === 'avtx' ? { t: 'area', i: +i, j: +j } : { t: ty, i: +i }; if (ty === 'view') { const v = P.views[+i]; if (v.floor !== fl.id) { this._floor = v.floor; this._editBuild(); return; } } this._editRender(); this._side(); return; }
     if (t.dataset.dev) { this._newDev = t.dataset.dev; this._tool = 'dev'; this._editBuild(); return; }
@@ -2682,6 +2709,7 @@ class HausGrundriss extends HTMLElement {
     if (a === 'dup') return this._dup();
     if (a === 'rot90') return this._rot(90);
     if (a === 'tpltoggle') { TPL_ON = !TPL_ON; try { localStorage.setItem('haus-grundriss:vorlage', TPL_ON ? '1' : '0'); } catch (er) { /* egal */ } this._editBuild(); return; }
+    if (a === 'undertoggle') { UNDER.on = !UNDER.on; underSave(); this._editBuild(); return; }
     if (a === 'tpldel') { const f0 = this._fl(); if (f0.template && confirm('Vorlage dieser Etage entfernen?')) { delete f0.template; if (this._tplDocs) delete this._tplDocs[f0.id]; this._commit(); this._editBuild(); } return; }
     if (a === 'padd' || a === 'uadd') { const k = a === 'padd' ? 'parties' : 'units', C = ['#4dc3ff', '#ffb347', '#3ddc84', '#ff6b6b', '#a36bff', '#ffd166', '#5ad1c6', '#ff8ad8'], L0 = (this._plan[k] = this._plan[k] || []);
       L0.push(Object.assign({ id: rid(k === 'parties' ? 'partei_' : 'einheit_'), name: (k === 'parties' ? 'Mieter ' + String.fromCharCode(65 + L0.length) : 'Wohnung ' + (L0.length + 1)), color: C[L0.length % C.length] }, k === 'units' && (this._plan.parties || []).length === 1 ? { party: this._plan.parties[0].id } : {})); this._commit(); this._side(); return; }
@@ -2798,6 +2826,10 @@ class HausGrundriss extends HTMLElement {
       if (k === 'fllevel') fl.level = num(v);
       if (k === 'flid') { const nid = v.trim(); if (nid && !P.floors.some(f => f.id === nid)) { P.views.forEach(x => { if (x.floor === fl.id) x.floor = nid; }); fl.id = nid; this._floor = nid; } }
       this._commit(); this._editBuild(); return;
+    }
+    if (t.dataset.uf) {
+      const k = t.dataset.uf; if (k === 'ref') { if (t.value) UNDER.ref[fl.id] = t.value; else delete UNDER.ref[fl.id]; } else if (k === 'opacity') UNDER.opacity = clamp(num(t.value, 45) / 100, .05, 1); else UNDER[k] = t.checked;
+      underSave(); this._editBuild(); return;
     }
     if (t.dataset.gp) {
       const o = this._obj(), [f, k] = t.dataset.gp.split(':'), q = o && o.panes && o.panes[+k]; if (!q) return;
@@ -2947,6 +2979,15 @@ class HausGrundriss extends HTMLElement {
   // ---------------------------------------------------------- Vorlage
   // geöffnetes PDF dieser Etage (für den Seitenwechsel); gilt nur, solange die Vorlage noch aus dieser Datei stammt
   _tplPdf(fl) { const d = (this._tplDocs || {})[fl.id]; return d && fl.template && d.name === fl.template.name ? d.doc : null; }
+  // ---------------------------------------------------------- Ebene darunter
+  _underPanel(fl) {
+    const P = this._plan, O = P.floors.filter(f => f !== fl).sort((a, b) => b.level - a.level), uf = underFloor(P, fl); if (!O.length) return '';
+    const low = P.floors.filter(f => f.level < fl.level).sort((a, b) => b.level - a.level)[0];
+    return `<h4>Ebene darunter anzeigen</h4><label class="chk"><input type="checkbox" data-uf="on" ${UNDER.on ? 'checked' : ''}> andere Etage durchscheinend anzeigen (nur im Editor)</label>
+      <div class="row"><label>Etage<select data-uf="ref"><option value="">automatisch${low ? ': ' + esc(low.name) : ' (keine darunter)'}</option>${O.map(f => `<option value="${esc(f.id)}" ${UNDER.ref[fl.id] === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label><label>Deckkraft %<input data-uf="opacity" type="number" min="5" max="100" step="5" value="${Math.round(num(UNDER.opacity, .45) * 100)}"></label></div>
+      ${uf && uf.template ? `<label class="chk"><input type="checkbox" data-uf="tpl" ${UNDER.tpl ? 'checked' : ''}> auch die Vorlage von „${esc(uf.name)}“ anzeigen</label>` : ''}
+      <p>Beim Zeichnen rasten Punkte an den Ecken dieser Etage ein (Umschalt = frei).${fl.template ? '' : ' Mit einer Vorlage auf dieser Etage erscheint unten „An Ebene darunter ausrichten“.'}</p>`;
+  }
   _tplPanel(fl) {
     const t = fl.template, busy = this._tplBusy, pdf = this._tplPdf(fl);
     return `<h4>Vorlage (Hintergrundplan zum Nachzeichnen)</h4>
@@ -2959,7 +3000,7 @@ class HausGrundriss extends HTMLElement {
       <label>Deckkraft %<input data-tp="opacity" type="number" min="5" max="100" step="5" value="${Math.round(num(t.opacity, .55) * 100)}"></label>
       <label class="chk"><input type="checkbox" data-tp="invert" ${t.invert ? 'checked' : ''}> Linien dunkel statt hell</label>
       <label class="chk"><input type="checkbox" data-tp="show_view" ${t.show_view ? 'checked' : ''}> auch außerhalb des Editors anzeigen (kostet Leistung)</label>
-      <div class="btns"><button class="btn ${this._tool === 'tplcal' ? 'on' : ''}" data-tool="tplcal">📏 Maßstab: 2 Punkte</button><button class="btn ${this._tool === 'tplmove' ? 'on' : ''}" data-tool="tplmove">✥ Verschieben: Punkt → Ziel</button><button class="btn" data-a="tpltoggle">${TPL_ON ? '🙈 im Editor ausblenden' : '🗺 im Editor einblenden'}</button><button class="btn warn" data-a="tpldel">🗑 Vorlage entfernen</button></div>
+      <div class="btns"><button class="btn ${this._tool === 'tplcal' ? 'on' : ''}" data-tool="tplcal">📏 Maßstab: 2 Punkte</button><button class="btn ${this._tool === 'tplmove' ? 'on' : ''}" data-tool="tplmove">✥ Verschieben: Punkt → Ziel</button>${UNDER.on && underFloor(this._plan, fl) ? `<button class="btn ${this._tool === 'tplalign' ? 'on' : ''}" data-tool="tplalign" title="Zwei Ecken der Vorlage den gleichen Ecken der Ebene darunter zuordnen – Maßstab, Lage und Drehung werden berechnet">⛶ An Ebene darunter ausrichten</button>` : ''}<button class="btn" data-a="tpltoggle">${TPL_ON ? '🙈 im Editor ausblenden' : '🗺 im Editor einblenden'}</button><button class="btn warn" data-a="tpldel">🗑 Vorlage entfernen</button></div>
       <p>Maßstab: zwei Punkte der Vorlage antippen, deren echten Abstand du kennst (z. B. eine Wandlänge), dann die Länge in Metern eingeben. Verschieben: erst einen Punkt in der Vorlage, dann die Stelle im Plan antippen, wo er hingehört.</p>` : ''}`;
   }
   async _tplLoad(file) {
@@ -3017,6 +3058,20 @@ class HausGrundriss extends HTMLElement {
     }
     if (blob.size > 3e6) throw new Error('Bild-Ablage in HA nicht erreichbar und Datei zu groß für den Plan (' + Math.round(blob.size / 1e6) + ' MB)');
     return await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); });
+  }
+  // Vorlage an der Ebene darunter ausrichten: zwei Punktpaare (Vorlage → Ziel) ergeben Lage, Maßstab und Drehung
+  _tplAlign(w, e) {
+    const fl = this._fl(), T = fl.template; if (!T) { this._tplA = null; this._tool = 'sel'; this._editBuild(); return; }
+    const A = this._tplA = this._tplA || []; A.push(A.length % 2 ? this._snap(w, false, e) : w);
+    if (A.length < 4) { this._editRender(); return; }
+    const [p1, q1, p2, q2] = A; this._tplA = null; this._tool = 'sel';
+    const dp = [p2[0] - p1[0], p2[1] - p1[1]], dq = [q2[0] - q1[0], q2[1] - q1[1]], lp = Math.hypot(...dp), lq = Math.hypot(...dq);
+    if (lp < .2 || lq < .2) { alert('Die beiden Punkte liegen zu dicht beieinander. Bitte zwei weit auseinanderliegende Ecken wählen.'); this._editBuild(); return; }
+    const k = lq / lp; let f = Math.atan2(dq[1], dq[0]) - Math.atan2(dp[1], dp[0]); f = Math.atan2(Math.sin(f), Math.cos(f)); if (Math.abs(f) < .3 * Math.PI / 180) f = 0;   // kleine Ungenauigkeit beim Antippen nicht als Drehung werten
+    const W = num(T.w), ar = num(T.ar, .7), cx = num(T.x) + W / 2 - (p1[0] + p2[0]) / 2, cy = num(T.y) + W * ar / 2 - (p1[1] + p2[1]) / 2, c = Math.cos(f) * k, s = Math.sin(f) * k;
+    const nx = (q1[0] + q2[0]) / 2 + cx * c - cy * s, ny = (q1[1] + q2[1]) / 2 + cx * s + cy * c;
+    T.w = +(W * k).toFixed(4); T.x = +(nx - T.w / 2).toFixed(4); T.y = +(ny - T.w * ar / 2).toFixed(4); if (f) T.rot = +(num(T.rot) + f * 180 / Math.PI).toFixed(2); if (T.pw_mm) T.scale = Math.round(T.w * 1000 / T.pw_mm);
+    this._commit(); this._editBuild();
   }
   _tplPick(t, w) {
     const fl = this._fl(), T = fl.template; if (!T) { this._tool = 'sel'; this._editBuild(); return; }
@@ -3141,7 +3196,7 @@ class HausGrundriss extends HTMLElement {
       h = `<h4>Etage</h4><div class="row">${`<label>Name<input data-pf="flname" value="${esc(fl.name)}"></label><label>Ebene<input data-pf="fllevel" type="number" value="${fl.level}"></label>`}</div>
         <label>ID (für Ausschnitte / BLE)<input data-pf="flid" value="${esc(fl.id)}"></label>
         <div class="btns"><button class="btn" data-a="addfl">+ Etage</button><button class="btn warn" data-a="delfl">🗑 Etage löschen</button></div>
-        ${this._tplPanel(fl)}${this._unitPanel()}${this._expPanel()}
+        ${this._underPanel(fl)}${this._tplPanel(fl)}${this._unitPanel()}${this._expPanel()}
         <h4>Größe der Beschriftungen</h4><div class="row"><label>Symbole, Werte, Namen (%)<input data-pf="st_scale" type="number" min="40" max="300" step="10" value="${Math.round(num((P.style || {}).scale, 1) * 100)}"></label><label>Raumnamen (%)<input data-pf="st_room_scale" type="number" min="40" max="400" step="10" value="${Math.round(num((P.style || {}).room_scale, 1) * 100)}"></label></div><p>100 % = Grundgröße. Gilt in der Übersicht, im Editor und in allen Ausschnitten (pro Tablet zusätzlich mit <b>zoom:</b> in der Karte).</p>
         <h4>Schatten der Raumnamen</h4>${pclr('room_shadow_color', 'Farbe', '#000000')}<div class="row"><label>Deckkraft %<input data-pf="st_room_shadow_opacity" type="number" min="0" max="100" step="5" value="${Math.round(num((P.style || {}).room_shadow_opacity, 1) * 100)}"></label><label>Unschärfe px<input data-pf="st_room_shadow_blur" type="number" min="0" max="30" step="1" value="${num((P.style || {}).room_shadow_blur, 4)}"></label></div><div class="row"><label>Versatz X px<input data-pf="st_room_shadow_x" type="number" step="1" value="${num((P.style || {}).room_shadow_x, 0)}"></label><label>Versatz Y px<input data-pf="st_room_shadow_y" type="number" step="1" value="${num((P.style || {}).room_shadow_y, 1)}"></label></div>
         <h4>Farben (Standard für den ganzen Plan)</h4>${pclr('room_label', 'Raumnamen', '#80858f')}${pclr('label', 'Gerätenamen', '#aeb2b9')}${pclr('heater', 'Heizkörper', '#5a5f69')}${pclr('heater_heat', 'Heizkörper beim Heizen', '#ff8a3d')}${pclr('rail', 'Geländer', '#6c717b')}${pclr('area_label', 'Namen der Außenflächen', '#8fae88')}

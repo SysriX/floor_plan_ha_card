@@ -26,7 +26,7 @@ Draw floors, rooms, walls, windows/doors, outdoor areas and furniture in the bui
 show named **cut-outs** of the same plan, so a change to the plan applies everywhere at once.
 
 - Card types: `custom:home-twin-card` and `custom:haus-grundriss` (same card, old name kept for compatibility)
-- Version: 2.36.0-beta.1 (3D module `home-twin-3d.js` 2.12.0-beta.1)
+- Version: 2.37.0-beta.1 (3D module `home-twin-3d.js` 2.13.0-beta.1)
 - UI language: German (English translation not yet available). Option names are German and kept for compatibility.
 
 > Built for the author's own home. All coordinates are in meters (x to the right, y down).
@@ -39,6 +39,9 @@ show named **cut-outs** of the same plan, so a change to the plan applies everyw
   multiple floors.
 - Background plan per floor for tracing (PDF, DXF, PNG, JPG, SVG), visible only in the editor by default,
   see [Tracing a background plan](#tracing-a-background-plan).
+- Floor below shown translucently in the editor for orientation, alignment and scale,
+  see [Showing the floor below](#showing-the-floor-below).
+- 3D view merges room walls and free walls into one continuous wall body: mitred corners, closed gaps, no seams.
 - Residential units and parties: assign rooms to units, show other units as glass outline or hide them.
 - Export/import of the whole house, a floor, a unit or a single room as JSON.
 - PC workplaces with monitors, case and peripherals, status and actions.
@@ -137,6 +140,19 @@ anzeigen**; `vorlage: false` in a card always hides it. Images are stored in Hom
 (at most 10 MB each, larger ones are scaled down automatically), not in the plan itself.
 
 > Files in Home Assistant's image storage can be opened without login by anyone who knows their random address.
+
+## Showing the floor below
+
+While drawing a floor, the editor shows the next lower floor translucently in orange (walls, windows, doors, stairs,
+room names). New points snap to its corners (hold Shift to place freely).
+
+- The 🧅 button in the toolbar turns it on and off. With nothing selected, the section **Ebene darunter anzeigen**
+  lets you pick a different floor, set the opacity and also show that floor's background plan.
+- If the plans have different scales, load the background plan of the current floor and use
+  **⛶ An Ebene darunter ausrichten**: tap a corner on the plan, the same corner on the floor below, then repeat with a
+  second corner far away. Position, scale and rotation are calculated from the two pairs.
+
+These settings are kept per browser and are not part of the saved plan.
 
 ## User data folders
 
