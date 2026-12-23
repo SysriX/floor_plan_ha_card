@@ -26,7 +26,7 @@ Draw floors, rooms, walls, windows/doors, outdoor areas and furniture in the bui
 show named **cut-outs** of the same plan, so a change to the plan applies everywhere at once.
 
 - Card types: `custom:home-twin-card` and `custom:haus-grundriss` (same card, old name kept for compatibility)
-- Version: 2.37.0-beta.1 (3D module `home-twin-3d.js` 2.13.0-beta.1)
+- Version: 2.38.0-beta.1 (3D module `home-twin-3d.js` 2.13.0-beta.1)
 - UI language: German (English translation not yet available). Option names are German and kept for compatibility.
 
 > Built for the author's own home. All coordinates are in meters (x to the right, y down).
@@ -39,6 +39,8 @@ show named **cut-outs** of the same plan, so a change to the plan applies everyw
   multiple floors.
 - Background plan per floor for tracing (PDF, DXF, PNG, JPG, SVG), visible only in the editor by default,
   see [Tracing a background plan](#tracing-a-background-plan).
+- Walls and lines in the background plan are detected, and points snap to them while drawing,
+  see [Snapping to the plan](#snapping-to-the-plan).
 - Floor below shown translucently in the editor for orientation, alignment and scale,
   see [Showing the floor below](#showing-the-floor-below).
 - 3D view merges room walls and free walls into one continuous wall body: mitred corners, closed gaps, no seams.
@@ -140,6 +142,21 @@ anzeigen**; `vorlage: false` in a card always hides it. Images are stored in Hom
 (at most 10 MB each, larger ones are scaled down automatically), not in the plan itself.
 
 > Files in Home Assistant's image storage can be opened without login by anyone who knows their random address.
+
+### Snapping to the plan
+
+With a background plan loaded, the editor detects horizontal and vertical walls (double lines or filled) and lines in it,
+and also finds slanted walls near the pointer. A green marker shows what a point will snap to.
+
+- **Rooms** snap to the inner face of outer walls and to the centre of inner walls, **free walls** to the wall centre,
+  **outdoor areas and paths** to the drawn lines. Moving corners, room sides and walls snaps as well.
+- Wall thickness is taken from the plan for new rooms and walls (can be switched off).
+- The 🧲 button turns snapping on and off, hold Shift to place freely. **Einrasten auf** switches from walls to the exact
+  lines of the plan.
+- Scans tilted by up to 5° are straightened on loading; for plans loaded earlier use **⟂ Plan gerade richten**.
+
+Set the scale first: detection needs real wall thicknesses (about 5 to 60 cm). Detection is automatic and not perfect;
+furniture or dimension lines can also attract points.
 
 ## Showing the floor below
 

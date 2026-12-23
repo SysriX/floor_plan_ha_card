@@ -6,7 +6,7 @@
  * Alle Koordinaten in METERN (x nach rechts, y nach unten).
  */
 (() => {
-const VERSION = '2.37.0-beta.1';
+const VERSION = '2.38.0-beta.1';
 // Ablageort dieser Datei (für das nachgeladene 3D-Modul home-twin-3d.js + vendor/three.js daneben)
 const BASE = (() => {
   const dir = s => String(s).replace(/[?#].*$/, '').replace(/[^/]*$/, '');
@@ -357,6 +357,160 @@ const pcSvg = (d, st) => {
 };
 // ---------------------------------------------------------------- Vorlage (Hintergrundplan zum Nachzeichnen)
 let TPL_ON = (() => { try { return localStorage.getItem('haus-grundriss:vorlage') !== '0'; } catch (e) { return true; } })();
+// Einrasten am Plan: Linien und Wände im Vorlagen-Bild erkennen. on = an, walls = Wandmitte/Innenkante (sonst genau auf die Linien),
+// thick = Wandstärke aus dem Plan übernehmen – Einstellung nur für diesen Browser
+const PSNAP = (() => { const d = { on: true, walls: true, thick: true }; try { return Object.assign(d, JSON.parse(localStorage.getItem('haus-grundriss:plan-einrasten') || '{}')); } catch (e) { return d; } })();
+const psnapSave = () => { try { localStorage.setItem('haus-grundriss:plan-einrasten', JSON.stringify(PSNAP)); } catch (e) { /* egal */ } };
+// Waagerechte Balken (lange, zusammenhängende Pixelläufe) in einer Maske suchen: { a0, a1 = von/bis, c = Mitte, t = Dicke } in Pixeln
+const planBars = (M, W, H, min) => {
+  let act = []; const out = [];
+  const close = b => { const t = b.k1 - b.k0 + 1; out.push({ a0: b.s0 / t, a1: b.s1 / t, c: (b.k0 + b.k1 + 1) / 2, t }); };
+  for (let k = 0; k <= H; k++) {
+    const runs = [];
+    if (k < H) { let st = -1, last = -9; const o = k * W; for (let j = 0; j < W; j++) if (M[o + j]) { if (j - last > 3) { if (st >= 0 && last - st + 1 >= min) runs.push([st, last + 1]); st = j; } last = j; } if (st >= 0 && last - st + 1 >= min) runs.push([st, last + 1]); }
+    const nx = [];
+    runs.forEach(([x0, x1]) => {
+      const i = act.findIndex(b => { const u = Math.max(b.x1, x1) - Math.min(b.x0, x0), n = Math.min(b.x1, x1) - Math.max(b.x0, x0); return n > u * .6; });
+      if (i >= 0) { const b = act.splice(i, 1)[0]; b.x0 = x0; b.x1 = x1; b.s0 += x0; b.s1 += x1; b.k1 = k; nx.push(b); } else nx.push({ x0, x1, s0: x0, s1: x1, k0: k, k1: k });
+    });
+    act.forEach(close); act = nx;
+  }
+  // leicht schräge oder unterbrochene Linien wieder zusammensetzen
+  const L = out.filter(b => b.a1 - b.a0 >= b.t * 1.5).sort((p, q) => (q.a1 - q.a0) - (p.a1 - p.a0)), R = [];
+  L.forEach(b => {
+    const m = R.find(q => Math.abs(q.c - b.c) <= 3 && Math.abs(q.t - b.t) <= 4 && b.a0 <= q.a1 + 5 && b.a1 >= q.a0 - 5);
+    if (m) { const l1 = m.a1 - m.a0, l2 = b.a1 - b.a0; m.c = (m.c * l1 + b.c * l2) / (l1 + l2); m.a0 = Math.min(m.a0, b.a0); m.a1 = Math.max(m.a1, b.a1); } else R.push(b);
+  });
+  return R.slice(0, 700);
+};
+// Flächen (gefüllte Wände) von Linien trennen: nur was in beide Richtungen mindestens k Pixel dick ist, bleibt stehen
+const planOpen = (M, W, H, k) => {
+  const run = (I, min, grow) => {   // grow: Läufe um k-1 verlängern, sonst: Pixel behalten, vor denen k gesetzte Pixel liegen
+    const O = new Uint8Array(W * H);
+    for (const [n, m, sn, sm] of [[H, W, W, 1]]) for (let a = 0; a < n; a++) { let c = 0; for (let b = 0; b < m; b++) { const i = a * sn + b * sm; if (grow) { if (I[i]) c = min; if (c > 0) { O[i] = 1; c--; } } else { c = I[i] ? c + 1 : 0; if (c >= min) O[i - (min - 1) * sm] = 1; } } }
+    return O;
+  }, runV = (I, min, grow) => {
+    const O = new Uint8Array(W * H), C = new Int32Array(W);
+    for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) if (grow) { if (I[i]) C[x] = min; if (C[x] > 0) { O[i] = 1; C[x]--; } } else { C[x] = I[i] ? C[x] + 1 : 0; if (C[x] >= min) O[i - (min - 1) * W] = 1; }
+    return O;
+  };
+  return runV(run(runV(run(M, k), k), k, true), k, true);
+};
+// Schieflage eines Scans in Grad (−5 … 5): Winkel, bei dem sich die Linien am stärksten in Zeilen und Spalten sammeln
+const planSkew = (M, W, H) => {
+  const P = []; let n = 0; for (let i = 0; i < M.length; i++) n += M[i]; const st = Math.max(1, Math.floor(n / 30000)); let q = 0;
+  for (let i = 0; i < M.length; i++) if (M[i] && (q++ % st) === 0) P.push(i % W - W / 2, Math.floor(i / W) - H / 2);
+  if (P.length < 400) return 0; const R = Math.ceil(Math.hypot(W, H) / 2) + 2, X = new Float64Array(2 * R + 1), Y = new Float64Array(2 * R + 1);
+  const score = g => { const a = g * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); X.fill(0); Y.fill(0); for (let i = 0; i < P.length; i += 2) { X[Math.round(P[i] * c + P[i + 1] * s) + R]++; Y[Math.round(P[i + 1] * c - P[i] * s) + R]++; } let v = 0; for (let i = 0; i <= 2 * R; i++) v += X[i] * X[i] + Y[i] * Y[i]; return v; };
+  const s0 = score(0); let b = 0, bs = s0; for (let g = -5; g <= 5; g += .2) { const v = score(g); if (v > bs) { bs = v; b = g; } }
+  const m = b; for (let g = m - .2; g <= m + .2; g += .04) { const v = score(g); if (v > bs) { bs = v; b = g; } }
+  return bs > s0 * 1.05 && Math.abs(b) >= .1 ? Math.round(b * 100) / 100 : 0;
+};
+const PLANS = new Map();   // Bildadresse → { ok | err | busy, W, H, M, skew, h, v, hs, vs } (h/v = Linien, hs/vs = Flächen)
+const planAnalyse = (src, done) => {
+  let A = PLANS.get(src); if (A) return A;
+  if (PLANS.size > 5) PLANS.delete(PLANS.keys().next().value);
+  PLANS.set(src, A = { busy: true });
+  const im = new Image(); im.onerror = () => { A.busy = false; A.err = 'Bild nicht ladbar'; done(); };
+  im.onload = () => {
+    try {
+      const k = Math.min(1, 2600 / Math.max(im.naturalWidth, im.naturalHeight)), W = A.W = Math.max(1, Math.round(im.naturalWidth * k)), H = A.H = Math.max(1, Math.round(im.naturalHeight * k));
+      const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0, W, H);
+      let solid = false; const mask = first => {
+        const d = g.getImageData(0, 0, W, H).data, M = new Uint8Array(W * H); if (first) { let c = 0; for (let i = 3; i < d.length; i += 4) if (d[i] < 128) c++; solid = c < W * H * .02; }   // Bild ohne Transparenz: dunkle Linien auf hellem Grund
+        for (let i = 0; i < W * H; i++) if (d[i * 4 + 3] > 110 && (!solid || .299 * d[i * 4] + .587 * d[i * 4 + 1] + .114 * d[i * 4 + 2] < 140)) M[i] = 1; return M;
+      };
+      let M = mask(true); A.skew = planSkew(M, W, H);
+      if (A.skew) { g.clearRect(0, 0, W, H); g.translate(W / 2, H / 2); g.rotate(-A.skew * Math.PI / 180); g.drawImage(im, -W / 2, -H / 2, W, H); M = mask(false); }
+      A.M = M; const min = Math.max(14, Math.max(W, H) * .008), turn = I => { const T = new Uint8Array(W * H); for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) if (I[i]) T[x * H + y] = 1; return T; };
+      const ts = planBars(M, W, H, min * 2).map(b => b.t).sort((p, q) => p - q), lw = ts[Math.floor(ts.length * .25)] || 3, S = planOpen(M, W, H, Math.max(6, Math.round(lw * 1.7) + 1)), L = M.map((v, i) => v && !S[i] ? 1 : 0);
+      A.lw = lw; A.h = planBars(L, W, H, min); A.v = planBars(turn(L), H, W, min); A.hs = planBars(S, W, H, min); A.vs = planBars(turn(S), H, W, min); A.ok = true;
+    } catch (e) { A.err = 'Plan nicht lesbar'; }
+    A.busy = false; done();
+  };
+  im.src = src; return A;
+};
+// Balken → Linien und Wände in Metern (Plan-Koordinaten ab linker oberer Ecke der Vorlage, ungedreht)
+const planModel = (A, w) => {
+  if (A.mdl && A.mdlW === w) return A.mdl;
+  const s = w / A.W, m = b => ({ a0: b.a0 * s, a1: b.a1 * s, c: b.c * s, t: b.t * s }), lw = A.lw * s, conv = (B, F) => {
+    const thin = B.map(m).filter(b => b.a1 - b.a0 >= .3).sort((p, q) => p.c - q.c), raw = F.map(m).filter(b => b.t <= .7 && b.a1 - b.a0 >= Math.max(.2, b.t * 1.2)).map(b => ({ ...b, t: Math.max(.03, b.t - lw / 2) })), pairs = [];
+    const lines = thin.filter(b => b.a1 - b.a0 >= .35).concat(...raw.map(b => [{ ...b, c: b.c - b.t / 2 }, { ...b, c: b.c + b.t / 2 }]));
+    // Treppen (viele gleich lange Linien in gleichem Abstand) sind keine Wände
+    const stair = new Set(); thin.forEach((p, i) => { const ch = [i]; for (let j = i + 1; j < thin.length; j++) { const q = thin[j], l = thin[ch[ch.length - 1]], g = q.c - l.c; if (g > .4) break; if (g > .15 && Math.abs(q.a0 - p.a0) < .12 && Math.abs(q.a1 - p.a1) < .12) ch.push(j); } if (ch.length >= 5) ch.forEach(j => stair.add(j)); });
+    for (let i = 0; i < thin.length; i++) for (let j = i + 1; j < thin.length; j++) {
+      const p = thin[i], q = thin[j], g = q.c - p.c; if (g > .6) break; if (g < .05 || stair.has(i) || stair.has(j)) continue;
+      const a0 = Math.max(p.a0, q.a0), a1 = Math.min(p.a1, q.a1), o = a1 - a0; if (o < .3 || o < .5 * Math.min(p.a1 - p.a0, q.a1 - q.a0) || o < g) continue;
+      pairs.push({ a0, a1, c: (p.c + q.c) / 2, t: g, i, j, o });
+    }
+    // längste Paare zuerst; was in einer schon gefundenen Wand liegt (z. B. Glaslinie im Fenster), zählt nicht noch einmal
+    pairs.sort((p, q) => Math.abs(q.o - p.o) > .02 ? q.o - p.o : q.t - p.t).forEach(p => {
+      if (raw.some(r => { const n = Math.min(r.a1, p.a1) - Math.max(r.a0, p.a0); if (n < Math.min(.25, p.o * .3)) return false; return Math.min(r.c + r.t / 2, p.c + p.t / 2) - Math.max(r.c - r.t / 2, p.c - p.t / 2) > .01 || (r.i != null && (r.i === p.i || r.i === p.j || r.j === p.i || r.j === p.j)); })) return;
+      raw.push(p);
+    });
+    // gleiche Wand beiderseits einer Tür oder eines Fensters zusammenfassen
+    const walls = []; raw.sort((p, q) => p.a0 - q.a0).forEach(b => { const m = walls.find(q => Math.abs(q.c - b.c) < .035 && Math.abs(q.t - b.t) < .06 && b.a0 - q.a1 < 2.5); if (m) { const l2 = b.a1 - b.a0; if (l2 > m.l) { m.c = b.c; m.t = b.t; m.l = l2; } m.a1 = Math.max(m.a1, b.a1); } else walls.push({ a0: b.a0, a1: b.a1, c: b.c, t: b.t, l: b.a1 - b.a0 }); });
+    return { lines, walls: walls.filter(b => b.l >= .5) };
+  };
+  A.mdlW = w; return (A.mdl = { h: conv(A.h, A.hs), v: conv(A.v, A.vs) });
+};
+// Schräge Linie oder Wand nahe einem Punkt (Pixel) suchen → { p, u, t } in Pixeln
+const planDiag = (A, x, y, R, lim, tmax) => {
+  const P = [], x0 = Math.max(0, Math.floor(x - R)), x1 = Math.min(A.W - 1, Math.ceil(x + R)), y0 = Math.max(0, Math.floor(y - R)), y1 = Math.min(A.H - 1, Math.ceil(y + R));
+  for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) if (A.M[j * A.W + i]) P.push(i + .5 - x, j + .5 - y);
+  if (P.length < R || P.length > R * R * 2.4) return null;
+  let best = null; const n = Math.ceil(R * 1.5), C = new Float32Array(2 * n + 1);
+  const scan = g => {
+    const a = g * Math.PI / 180, ux = Math.cos(a), uy = Math.sin(a); C.fill(0);
+    for (let i = 0; i < P.length; i += 2) { const r = Math.round(-P[i] * uy + P[i + 1] * ux); if (r >= -n && r <= n) C[r + n]++; }
+    let mx = 0; for (let r = -n; r <= n; r++) mx = Math.max(mx, C[r + n]); if (mx < R * 1.45) return;
+    const bands = []; let b = null; for (let r = -n; r <= n; r++) if (C[r + n] >= Math.max(R * 1.1, mx * .6)) { if (b && r - b[1] <= 1) b[1] = r; else bands.push(b = [r, r]); }
+    if (!best || mx > best.mx) best = { mx, a, ux, uy, bands };
+  };
+  for (let g = 0; g < 180; g += 2) { const o = g % 90; if (o >= 6 && o <= 84) scan(g); }
+  if (!best) return null; const g0 = best.a * 180 / Math.PI; for (let q = -1.5; q <= 1.5; q += .5) scan(g0 + q);
+  let sel = null; const B = best.bands;
+  for (const [r0, r1] of B) { const c = (r0 + r1) / 2, d = Math.max(0, Math.abs(c) - (r1 - r0) / 2); if (d < lim && (!sel || d < sel.d)) sel = { d, c, t: r1 - r0 + 1 }; }
+  if (tmax) for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) { const p = (B[i][0] + B[i][1]) / 2, q = (B[j][0] + B[j][1]) / 2; if (q - p > tmax || q - p < tmax * .09) continue; const c = (p + q) / 2, d = Math.max(0, Math.abs(c) - (q - p) / 2); if (d < lim) { sel = { d, c, t: q - p }; i = 99; break; } }
+  return sel && { p: [x - best.uy * sel.c, y + best.ux * sel.c], u: [best.ux, best.uy], t: sel.t };
+};
+// Rundungsreste an 0/90/180/270° beseitigen
+const planAng = g => Math.abs(g - Math.round(g / 90) * 90) < .03 ? Math.round(g / 90) * 90 : g;
+// Einrastpunkt am Plan: mode 'wall' (Wandmitte) | 'room' (Innenkante außen, Wandmitte innen) | 'line' (genau auf die Linie)
+const planHit = (T, A, p, mode, lim) => {
+  const w = num(T.w, 10), h = w * num(T.ar, .7), a = planAng(num(T.rot) + A.skew) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), cx = num(T.x) + w / 2, cy = num(T.y) + h / 2, dx = p[0] - cx, dy = p[1] - cy;
+  const L = [dx * c + dy * s + w / 2, -dx * s + dy * c + h / 2]; if (L[0] < -lim || L[1] < -lim || L[0] > w + lim || L[1] > h + lim) return null;
+  const world = q => { const x = q[0] - w / 2, y = q[1] - h / 2; return [cx + x * c - y * s, cy + x * s + y * c]; }, M = planModel(A, w);
+  const find = (m, al, pe) => {
+    let b = null;
+    if (mode !== 'line') m.walls.forEach(q => { if (al < q.a0 - .2 || al > q.a1 + .2) return; const d = Math.max(0, Math.abs(pe - q.c) - q.t / 2); if (d < lim && (!b || d < b.d - .001 || (d < b.d + .001 && q.a1 - q.a0 > b.q.a1 - b.q.a0))) b = { d, q, wall: true }; });
+    if (b) {
+      b.c = b.q.c; b.nm = 'Wandmitte';
+      if (mode === 'room') { const O = m.walls.filter(q => q !== b.q && q.a1 - q.a0 > .8 && al >= q.a0 - .2 && al <= q.a1 + .2), lo = O.some(q => q.c < b.q.c - .3), hi = O.some(q => q.c > b.q.c + .3); if (lo !== hi) { b.c += (lo ? -1 : 1) * b.q.t / 2; b.nm = 'Innenkante'; } }
+      return b;
+    }
+    const e = Math.max(lim, .05); m.lines.forEach(q => { if (al < q.a0 - e || al > q.a1 + e) return; const d = Math.abs(pe - q.c); if (d < lim && (!b || d < b.d)) b = { d, q, c: q.c, nm: 'Planlinie' }; });
+    return b;
+  };
+  const H = find(M.h, L[0], L[1]), V = find(M.v, L[1], L[0]), seg = [], hs = () => seg.push([world([H.q.a0, H.c]), world([H.q.a1, H.c])]), vs = () => seg.push([world([V.c, V.q.a0]), world([V.c, V.q.a1])]);
+  if (H && V) { hs(); vs(); return { p: world([V.c, H.c]), corner: true, nm: H.nm === V.nm ? 'Ecke · ' + H.nm : 'Ecke', seg }; }
+  const X = H || V, k = A.W / w, D0 = planDiag(A, L[0] * k, L[1] * k, clamp(.5 * k, 20, 75), lim * k, mode === 'line' ? 0 : .6 * k), D = D0 && { p: [D0.p[0] / k, D0.p[1] / k], u: D0.u };
+  if (D) {
+    seg.push([world([D.p[0] - D.u[0] * .5, D.p[1] - D.u[1] * .5]), world([D.p[0] + D.u[0] * .5, D.p[1] + D.u[1] * .5])]);
+    if (X) { const i = H ? 1 : 0, r = (X.c - D.p[i]) / D.u[i], q = [D.p[0] + D.u[0] * r, D.p[1] + D.u[1] * r]; if (Math.hypot(q[0] - L[0], q[1] - L[1]) < lim + (X.wall ? X.q.t : 0) + .05) { H ? hs() : vs(); return { p: world(q), corner: true, nm: 'Ecke', seg }; } }
+    if (!X) return { p: world(D.p), corner: false, nm: D0.t > 6 && mode !== 'line' ? 'Wandmitte' : 'Planlinie', seg, u: [D.u[0] * c - D.u[1] * s, D.u[0] * s + D.u[1] * c] };
+    seg.length = 0;
+  }
+  if (!X) return null; H ? hs() : vs();
+  return { p: world(H ? [L[0], H.c] : [V.c, L[1]]), corner: false, nm: X.nm, seg, u: H ? [c, s] : [-s, c] };
+};
+// Wandstärke im Plan an der Mitte einer Strecke (nur waagerecht/senkrecht zur Vorlage), sonst null
+const planWallT = (T, A, a, b) => {
+  const w = num(T.w, 10), h = w * num(T.ar, .7), g = planAng(num(T.rot) + A.skew) * Math.PI / 180, c = Math.cos(g), s = Math.sin(g), loc = p => { const x = p[0] - num(T.x) - w / 2, y = p[1] - num(T.y) - h / 2; return [x * c + y * s + w / 2, -x * s + y * c + h / 2]; };
+  const p = loc(a), q = loc(b), dx = Math.abs(q[0] - p[0]), dy = Math.abs(q[1] - p[1]), M = planModel(A, w), i = dy < .06 ? 0 : dx < .06 ? 1 : -1; if (i < 0) return null;
+  const al = (p[i] + q[i]) / 2, pe = (p[1 - i] + q[1 - i]) / 2; let r = null; (i ? M.v : M.h).walls.forEach(z => { const d = Math.abs(pe - z.c); if (al >= z.a0 - .1 && al <= z.a1 + .1 && d < z.t / 2 + .03 && (!r || d < r.d)) r = { d, t: z.t }; });
+  return r ? r2(r.t) : null;
+};
 // Ebene darunter: andere Etage durchscheinend im Editor (Orientierung, Ausrichtung, Maßstab) – nur Anzeige in diesem Browser
 const UNDER = (() => { const d = { on: true, opacity: .45, tpl: false, ref: {} }; try { return Object.assign(d, JSON.parse(localStorage.getItem('haus-grundriss:ebene-darunter') || '{}')); } catch (e) { return d; } })();
 const underSave = () => { try { localStorage.setItem('haus-grundriss:ebene-darunter', JSON.stringify(UNDER)); } catch (e) { /* egal */ } };
@@ -2240,7 +2394,7 @@ class HausGrundriss extends HTMLElement {
     root.innerHTML = `<style>${CSS}</style><div class="hp" style="height:${this.style.height ? '100%' : '80vh'}"><div class="ed">
       <div class="tb"><div class="grp">${floors.map(f => `<button class="btn ${f === fl ? 'on' : ''}" data-fl="${esc(f.id)}">${esc(f.name)}</button>`).join('')}<button class="btn" data-a="addfl" title="Etage hinzufügen">+</button></div>
       <div class="grp">${tools.map(([k, n]) => `<button class="btn ${this._tool === k ? 'on' : ''}" data-tool="${k}">${n}</button>`).join('')}</div>
-      <div class="grp"><button class="btn" data-a="undo" title="Strg+Z">↶</button><button class="btn" data-a="redo" title="Strg+Y">↷</button><button class="btn" data-a="fit" title="Alles zeigen">⤢</button>${P.floors.some(f => f.template) ? `<button class="btn ${TPL_ON ? 'on' : ''}" data-a="tpltoggle" title="Vorlagen (Hintergrundpläne) im Editor ein-/ausblenden – aus spart Rechenleistung">🗺</button>` : ''}${underFloor(P, fl) ? `<button class="btn ${UNDER.on ? 'on' : ''}" data-a="undertoggle" title="${esc(underFloor(P, fl).name)} durchscheinend anzeigen (Orientierung, Ausrichtung, Maßstab)">🧅 ${esc(underFloor(P, fl).name)}</button>` : ''}<button class="btn ${this._vAll ? '' : 'on'}" data-a="vtoggle" title="Ausschnitte im Editor ein-/ausblenden (nur Anzeige)">⬚ ${this._vAll ? 'aus' : 'an'}</button></div>
+      <div class="grp"><button class="btn" data-a="undo" title="Strg+Z">↶</button><button class="btn" data-a="redo" title="Strg+Y">↷</button><button class="btn" data-a="fit" title="Alles zeigen">⤢</button>${P.floors.some(f => f.template) ? `<button class="btn ${TPL_ON ? 'on' : ''}" data-a="tpltoggle" title="Vorlagen (Hintergrundpläne) im Editor ein-/ausblenden – aus spart Rechenleistung">🗺</button>` : ''}${fl.template && TPL_ON ? `<button class="btn ${PSNAP.on ? 'on' : ''}" data-a="psnaptoggle" title="Beim Zeichnen an Wänden und Linien des Plans einrasten (Umschalt = frei)">🧲</button>` : ''}${underFloor(P, fl) ? `<button class="btn ${UNDER.on ? 'on' : ''}" data-a="undertoggle" title="${esc(underFloor(P, fl).name)} durchscheinend anzeigen (Orientierung, Ausrichtung, Maßstab)">🧅 ${esc(underFloor(P, fl).name)}</button>` : ''}<button class="btn ${this._vAll ? '' : 'on'}" data-a="vtoggle" title="Ausschnitte im Editor ein-/ausblenden (nur Anzeige)">⬚ ${this._vAll ? 'aus' : 'an'}</button></div>
       <span class="sp"></span><span id="srcst" style="font-size:12px;letter-spacing:.04em;white-space:nowrap"></span><button class="btn" data-a="yaml">YAML</button><button class="btn ${this._dirty ? 'dirty' : ''}" data-a="save" id="save">💾 Speichern</button><button class="btn" data-a="close">✕ Fertig</button></div>
       <div class="edm"><div class="cv" id="cv"><svg id="esvg" preserveAspectRatio="xMidYMid meet"><g id="eg"></g><g id="eu"></g><g id="et"></g><g id="eo"></g></svg><div class="mk" id="emk"></div><div class="hint" id="hint"></div></div><div class="side" id="side"></div></div></div><div id="modal"></div></div>`;
     this._edStatus();
@@ -2282,6 +2436,7 @@ class HausGrundriss extends HTMLElement {
     grid += `<path d="M${-px(8)} 0H${px(8)}M0 ${-px(8)}V${px(8)}" stroke="#4dc3ff" stroke-opacity=".5" stroke-width="${px(1.5)}"/>`;
     root.getElementById('eg').innerHTML = grid + floorSvg(P, fl, this._hass, this._u, true, null, (() => { const b = bldOf(P, this._cfg); return b ? { b, st: num(b.own, 0) } : null; })());
     // Vorlage nur neu setzen, wenn sie sich geändert hat (großes Bild, sonst ruckelt jede Mausbewegung)
+    this._planA(true);
     const et = root.getElementById('et'), ts = fl.template && TPL_ON ? tplSvg(fl.template, this._u) : ''; if (et._s !== ts) { et._s = ts; et.innerHTML = ts; }
     const uf = UNDER.on && underFloor(P, fl), eu = root.getElementById('eu'), us = uf ? underSvg(P, uf, this._u) : ''; if (eu._s !== us) { eu._s = us; eu.innerHTML = us; }
     root.getElementById('eo').innerHTML = this._overlay(fl, ppm);
@@ -2380,6 +2535,9 @@ class HausGrundriss extends HTMLElement {
         o += `<g transform="${tr}"><rect x="${-m.w / 2}" y="${-m.h / 2}" width="${m.w}" height="${m.h}" fill="none" stroke="#4dc3ff" stroke-width="${px(1.5)}" pointer-events="none"/><rect data-k="fh:${sel.i}" x="${m.w / 2 - px(7)}" y="${m.h / 2 - px(7)}" width="${px(14)}" height="${px(14)}" fill="#4dc3ff"/><circle data-k="fr:${sel.i}" cx="0" cy="${-m.h / 2 - px(22)}" r="${px(7)}" fill="#0b0c0e" stroke="#4dc3ff" stroke-width="${px(2)}"/><line x1="0" y1="${-m.h / 2}" x2="0" y2="${-m.h / 2 - px(15)}" stroke="#4dc3ff" stroke-width="${px(1.5)}" pointer-events="none"/></g>`;
       }
     }
+    // Einrastpunkt am Plan: getroffene Linie hervorheben, Punkt und Art anzeigen
+    const pp = this._planPt; if (pp) { const G = '#6fe08a'; pp.seg.forEach(([a, b]) => { o += `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${G}" stroke-width="${px(1.5)}" stroke-opacity=".8" pointer-events="none"/>`; });
+      o += `<g pointer-events="none"><path d="M${pp.p[0] - px(7)} ${pp.p[1] - px(7)}h${px(14)}v${px(14)}h${-px(14)}Z" fill="none" stroke="${G}" stroke-width="${px(2)}"/><text x="${pp.p[0] + px(12)}" y="${pp.p[1] + px(20)}" fill="${G}" font-size="${px(12)}" font-family="Rajdhani,sans-serif" font-weight="600">${pp.nm}</text></g>`; }
     // Zeichnen in Arbeit
     const d = this._draft;
     if (d && (d.t === 'rect' || d.t === 'view') && d.b) { const x = Math.min(d.a[0], d.b[0]), y = Math.min(d.a[1], d.b[1]), w = Math.abs(d.b[0] - d.a[0]), h = Math.abs(d.b[1] - d.a[1]); o += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#4dc3ff" fill-opacity=".1" stroke="#4dc3ff" stroke-width="${px(1.5)}" pointer-events="none"/><text x="${x + w / 2}" y="${y + h / 2}" fill="#4dc3ff" font-size="${px(13)}" text-anchor="middle" font-family="Share Tech Mono,monospace" pointer-events="none">${(w * 100).toFixed(0)} × ${(h * 100).toFixed(0)}</text>`; }
@@ -2403,12 +2561,38 @@ class HausGrundriss extends HTMLElement {
       fl.rooms.forEach((r, ri) => ri !== skipRoom && r.points.forEach(q => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < lim && (!best || d < best.d)) best = { d, q }; }));
       fl.walls.forEach(w => [w.a, w.b].forEach(q => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < lim && (!best || d < best.d)) best = { d, q }; }));
       (fl.areas || []).forEach((a, ai) => ai !== skipArea && a.points.forEach(q => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < lim && (!best || d < best.d)) best = { d, q }; }));
-      const uf = !best && UNDER.on && underFloor(this._plan, fl);   // eigene Ecken gehen vor, dann Ecken der Ebene darunter
+      // eigene Ecken gehen vor, dann Ecken im Plan (Vorlage), dann Ecken der Ebene darunter, dann Linien im Plan
+      const ph = best ? null : this._planAt(p, this._planMode()); if (ph && ph.corner) { this._planPt = ph; return [r2(ph.p[0]), r2(ph.p[1])]; }
+      const uf = !best && UNDER.on && underFloor(this._plan, fl);
       if (uf) underPts(uf).forEach(q => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < lim && (!best || d < best.d)) best = { d, q }; });
       if (best) return [best.q[0], best.q[1]];
+      if (ph) {   // auf der Linie bleiben, längs dazu im Raster
+        this._planPt = ph; const G = this._plan.grid, q = [...ph.p]; if (Math.abs(ph.u[1]) < 1e-6) q[0] = Math.round(p[0] / G) * G; else if (Math.abs(ph.u[0]) < 1e-6) q[1] = Math.round(p[1] / G) * G; ph.p = [r2(q[0]), r2(q[1])]; return [...ph.p];
+      }
     }
     const g = this._plan.grid; return [r2(Math.round(p[0] / g) * g), r2(Math.round(p[1] / g) * g)];
   }
+  // Auswertung der Vorlage dieser Etage (null = aus, ausgeblendet oder noch nicht fertig)
+  _planA(start) {
+    const T = this._fl().template; if (!T || !T.src || !TPL_ON || !PSNAP.on) return null;
+    const A = start ? planAnalyse(T.src, () => { if (this._edit) { const x = this.shadowRoot.getElementById('psst'); if (x) this._side(); } }) : PLANS.get(T.src); return A && A.ok ? A : null;
+  }
+  _planInfo() { const T = this._fl().template, A = T && PLANS.get(T.src); if (!PSNAP.on || !TPL_ON || !A) return ''; if (A.busy) return 'Plan wird ausgewertet …'; if (!A.ok) return 'Einrasten nicht möglich: ' + A.err; const M = planModel(A, num(T.w, 10)); return `erkannt: ${M.h.walls.length + M.v.walls.length} Wände, ${M.h.lines.length + M.v.lines.length} Linien${A.skew ? ` · Scan ${Math.abs(A.skew).toLocaleString('de-DE')}° schief${this._planTilt() ? '' : ', ausgeglichen'}` : ''}`; }
+  // Restschieflage des Plans gegenüber 0/90/180/270° (0 = gerade)
+  _planTilt() { const T = this._fl().template, A = T && PLANS.get(T.src); if (!A || !A.ok || !A.skew) return 0; const g = num(T.rot) + A.skew, d = g - Math.round(g / 90) * 90; return Math.abs(d) >= .05 && Math.abs(d) < 6 ? d : 0; }
+  _planMode() { const t = this._tool, d = this._drag && this._drag.ty, m = t === 'wall' || d === 'wend' || d === 'wall' ? 'wall' : t === 'rect' || t === 'poly' || d === 'vtx' || d === 'edge' ? 'room' : t === 'area' || t === 'aline' || d === 'avtx' ? 'line' : ''; return m && !PSNAP.walls ? 'line' : m; }
+  _planAt(p, mode, lim) { const A = mode && this._planA(); return A ? planHit(this._fl().template, A, p, mode, lim || 9 / this._ppm()) : null; }
+  // Punkt IN der Vorlage antippen (Maßstab, Verschieben, Ausrichten): auf die nächste Ecke im Plan setzen
+  _planCorner(w, e) { const h = e && e.shiftKey ? null : this._planAt(w, 'line'); return h && h.corner ? h.p : w; }
+  // Verschiebung einer Wand/Raumseite so anpassen, dass sie auf der Planlinie liegt: a, b = neue Endpunkte, n = Normale → Korrektur in m
+  _planShift(a, b, n, e) {
+    if (e.shiftKey) return null; const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, u = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+    for (const f of [.5, .25, .75]) { const m = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], h = this._planAt(m, this._planMode()); if (!h) continue;
+      for (const [p, q] of h.seg) { const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; if (Math.abs(((q[0] - p[0]) * u[1] - (q[1] - p[1]) * u[0]) / l) > .02) continue; this._planPt = Object.assign(h, { p: m, seg: [[p, q]], nm: h.nm.replace('Ecke · ', '') }); return (p[0] - m[0]) * n[0] + (p[1] - m[1]) * n[1]; } }
+    return null;
+  }
+  // neue Räume: Wandstärken je Seite aus dem Plan übernehmen
+  _planThick(r) { const A = PSNAP.thick && PSNAP.walls && this._planA(); if (!A) return; const P = r.points, t = P.map((a, i) => planWallT(this._fl().template, A, a, P[(i + 1) % P.length])); if (t.some(v => v != null)) r.wall_thickness = t; }
   _nearEdge(p) {
     const fl = this._fl(); let best = null;
     const test = (a, b) => { const pr = proj(p, a, b); if (!best || pr.d < best.d) best = pr; };
@@ -2467,7 +2651,7 @@ class HausGrundriss extends HTMLElement {
       } else this._drag = { ty: 'pan', c0: [e.clientX, e.clientY], vb: [...this._vb] };
       this._editRender(); return;
     }
-    if (t === 'tplcal' || t === 'tplmove') { this._tplPick(t, w); return; }
+    if (t === 'tplcal' || t === 'tplmove') { this._tplPick(t, t === 'tplcal' || !this._tplP ? this._planCorner(w, e) : w); return; }
     if (t === 'tplalign') { this._tplAlign(w, e); return; }
     if (t === 'unitasg') { const r = fl.rooms.find(q => q.points.length >= 3 && pip(w, q.points)); if (r) { const R0 = r.part_of ? fl.rooms.find(x => x.id === r.part_of) || r : r; if (R0.unit === this._unitSel) delete R0.unit; else R0.unit = this._unitSel; this._commit(); this._editRender(); this._side(); } return; }
     const s = this._snap(w, false, e);
@@ -2479,7 +2663,7 @@ class HausGrundriss extends HTMLElement {
     }
     if (t === 'wall') {
       const d = this._draft && this._draft.t === 'wall' ? this._draft : (this._draft = { t: 'wall', pts: [] });
-      if (d.pts.length) { const a = d.pts[d.pts.length - 1]; if (Math.hypot(s[0] - a[0], s[1] - a[1]) > .02) { fl.walls.push({ a: [...a], b: [...s], t: this._plan.wall.inner }); this._commit(); } }
+      if (d.pts.length) { const a = d.pts[d.pts.length - 1]; if (Math.hypot(s[0] - a[0], s[1] - a[1]) > .02) { { const A = PSNAP.thick && this._planA(), pt = A ? planWallT(fl.template, A, a, s) : null; fl.walls.push({ a: [...a], b: [...s], t: pt || this._plan.wall.inner }); this._commit(); } } }
       d.pts.push(s); this._editRender(); return;
     }
     if (t === 'door' || t === 'window' || t === 'passage') {
@@ -2500,7 +2684,7 @@ class HausGrundriss extends HTMLElement {
       const [a, b] = [...this._ptrs.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), f = this._pinch.d / d, v = this._pinch.vb;
       this._vb = [v[0] + v[2] * (1 - f) / 2, v[1] + v[3] * (1 - f) / 2, v[2] * f, v[3] * f]; this._editRender(); return;
     }
-    const w = this._world(e); this._cur = this._tool === 'sel' ? w : this._snap(w, false, e);
+    this._planPt = null; const w = this._world(e); this._cur = this._tool === 'sel' ? w : this._snap(w, false, e);
     const d = this._drag, fl = this._fl();
     if (!d) { if (this._draft) { if (this._draft.t === 'rect' || this._draft.t === 'view') this._draft.b = this._cur; } this._raf(); return; }
     if (d.ty === 'pan') { const k = this._vb[2] / this.shadowRoot.getElementById('cv').clientWidth; this._vb[0] = d.vb[0] - (e.clientX - d.c0[0]) * k; this._vb[1] = d.vb[1] - (e.clientY - d.c0[1]) * k; this._moved = true; this._raf(); return; }
@@ -2509,13 +2693,16 @@ class HausGrundriss extends HTMLElement {
     const g = this._plan.grid, sn = v => e.shiftKey ? r2(v) : r2(Math.round(v / g) * g), o = d.orig;
     if (d.ty === 'room') { const ox = sn(o.points[0][0] + dx) - o.points[0][0], oy = sn(o.points[0][1] + dy) - o.points[0][1]; fl.rooms[d.i].points = o.points.map(p => [r2(p[0] + ox), r2(p[1] + oy)]); }
     if (d.ty === 'edge' && this._eMove) {
-      const em = this._eMove, dd = (w[0] - d.w0[0]) * em.n[0] + (w[1] - d.w0[1]) * em.n[1], q = e.shiftKey ? r2(dd) : r2(Math.round(dd / g) * g);
+      const em = this._eMove, dd = (w[0] - d.w0[0]) * em.n[0] + (w[1] - d.w0[1]) * em.n[1], q0 = r2(Math.round(dd / g) * g), E0 = em.pts.length > 1 ? o.points : null, ea = E0 && E0[+d.sub], eb = E0 && E0[(+d.sub + 1) % E0.length];
+      const pk = ea ? this._planShift([ea[0] + em.n[0] * dd, ea[1] + em.n[1] * dd], [eb[0] + em.n[0] * dd, eb[1] + em.n[1] * dd], em.n, e) : null, q = e.shiftKey ? r2(dd) : pk != null ? dd + pk : q0;
       em.pts.forEach(([ri, pj, o0]) => { fl.rooms[ri].points[pj] = [r2(o0[0] + em.n[0] * q), r2(o0[1] + em.n[1] * q)]; });
     }
     if (d.ty === 'area') { const ox = sn(o.points[0][0] + dx) - o.points[0][0], oy = sn(o.points[0][1] + dy) - o.points[0][1]; fl.areas[d.i].points = o.points.map(p => [r2(p[0] + ox), r2(p[1] + oy)]); }
     if (d.ty === 'avtx') fl.areas[d.i].points[+d.sub] = this._snap(w, false, e, undefined, d.i);
     if (d.ty === 'vtx') { const j = +d.sub, p = this._snapEx(w, e, d.i, j); fl.rooms[d.i].points[j] = p; }
-    if (d.ty === 'wall') { const ox = sn(o.a[0] + dx) - o.a[0], oy = sn(o.a[1] + dy) - o.a[1]; fl.walls[d.i].a = [r2(o.a[0] + ox), r2(o.a[1] + oy)]; fl.walls[d.i].b = [r2(o.b[0] + ox), r2(o.b[1] + oy)]; }
+    if (d.ty === 'wall') { let ox = sn(o.a[0] + dx) - o.a[0], oy = sn(o.a[1] + dy) - o.a[1];
+      const wl = Math.hypot(o.b[0] - o.a[0], o.b[1] - o.a[1]) || 1, wn = [-(o.b[1] - o.a[1]) / wl, (o.b[0] - o.a[0]) / wl], pk = this._planShift([o.a[0] + dx, o.a[1] + dy], [o.b[0] + dx, o.b[1] + dy], wn, e);
+      if (pk != null) { const k = (dx - ox) * wn[0] + (dy - oy) * wn[1] + pk; ox += wn[0] * k; oy += wn[1] * k; } fl.walls[d.i].a = [r2(o.a[0] + ox), r2(o.a[1] + oy)]; fl.walls[d.i].b = [r2(o.b[0] + ox), r2(o.b[1] + oy)]; }
     if (d.ty === 'wend') fl.walls[d.i][d.sub] = this._snap(w, false, e);
     if (d.ty === 'op') { const op = fl.openings[d.i]; this._placeOpening(op, [o.x + dx, o.y + dy]); if (Math.abs(((op.rotate - o.rotate) % 360 + 540) % 360 - 180) > 90) op.rotate = deg(op.rotate + 180); }
     if (d.ty === 'dev') { fl.devices[d.i].x = sn(o.x + dx); fl.devices[d.i].y = sn(o.y + dy); }
@@ -2566,7 +2753,7 @@ class HausGrundriss extends HTMLElement {
       const x0 = Math.min(dr.a[0], dr.b[0]), y0 = Math.min(dr.a[1], dr.b[1]), x1 = Math.max(dr.a[0], dr.b[0]), y1 = Math.max(dr.a[1], dr.b[1]);
       this._draft = null;
       if (x1 - x0 < .2 || y1 - y0 < .2) return this._editRender();
-      if (dr.t === 'rect') { fl.rooms.push({ id: rid('raum_'), name: 'Raum ' + (fl.rooms.length + 1), floor: 'wood', points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }); this._sel = { t: 'room', i: fl.rooms.length - 1 }; }
+      if (dr.t === 'rect') { fl.rooms.push({ id: rid('raum_'), name: 'Raum ' + (fl.rooms.length + 1), floor: 'wood', points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }); this._planThick(fl.rooms[fl.rooms.length - 1]); this._sel = { t: 'room', i: fl.rooms.length - 1 }; }
       else { const n = this._plan.views.length + 1; this._plan.views.push({ id: 'ausschnitt' + n, name: 'Ausschnitt ' + n, floor: fl.id, x: r2(x0), y: r2(y0), w: r2(x1 - x0), h: r2(y1 - y0), rotate: 0 }); this._sel = { t: 'view', i: this._plan.views.length - 1 }; }
       this._commit(); this._tool = 'sel'; this._editBuild();
     }
@@ -2575,7 +2762,7 @@ class HausGrundriss extends HTMLElement {
     const d = this._draft, fl = this._fl(); this._draft = null;
     const kind = (d && d.kind) || 'poly';
     if (d && d.pts.length >= (kind === 'aline' ? 2 : 3)) {
-      if (kind === 'poly') { fl.rooms.push({ id: rid('raum_'), name: 'Raum ' + (fl.rooms.length + 1), floor: 'wood', points: d.pts }); this._sel = { t: 'room', i: fl.rooms.length - 1 }; }
+      if (kind === 'poly') { fl.rooms.push({ id: rid('raum_'), name: 'Raum ' + (fl.rooms.length + 1), floor: 'wood', points: d.pts }); this._planThick(fl.rooms[fl.rooms.length - 1]); this._sel = { t: 'room', i: fl.rooms.length - 1 }; }
       else { const ty = AREATYPES[this._newArea] ? this._newArea : 'lawn', a = { id: rid('aussen_'), name: '', type: ty, points: d.pts }; if (kind === 'aline') { a.line = true; a.width = AREATYPES[ty][1]; } fl.areas.push(a); this._sel = { t: 'area', i: fl.areas.length - 1 }; }
       this._commit(); this._tool = 'sel'; this._editBuild();
     }
@@ -2709,6 +2896,8 @@ class HausGrundriss extends HTMLElement {
     if (a === 'dup') return this._dup();
     if (a === 'rot90') return this._rot(90);
     if (a === 'tpltoggle') { TPL_ON = !TPL_ON; try { localStorage.setItem('haus-grundriss:vorlage', TPL_ON ? '1' : '0'); } catch (er) { /* egal */ } this._editBuild(); return; }
+    if (a === 'tplstraight') { const T = this._fl().template, d = this._planTilt(); if (T && d) { T.rot = Math.round((num(T.rot) - d) * 100) / 100; this._commit(); this._editBuild(); } return; }
+    if (a === 'psnaptoggle') { PSNAP.on = !PSNAP.on; psnapSave(); this._planPt = null; this._editBuild(); return; }
     if (a === 'undertoggle') { UNDER.on = !UNDER.on; underSave(); this._editBuild(); return; }
     if (a === 'tpldel') { const f0 = this._fl(); if (f0.template && confirm('Vorlage dieser Etage entfernen?')) { delete f0.template; if (this._tplDocs) delete this._tplDocs[f0.id]; this._commit(); this._editBuild(); } return; }
     if (a === 'padd' || a === 'uadd') { const k = a === 'padd' ? 'parties' : 'units', C = ['#4dc3ff', '#ffb347', '#3ddc84', '#ff6b6b', '#a36bff', '#ffd166', '#5ad1c6', '#ff8ad8'], L0 = (this._plan[k] = this._plan[k] || []);
@@ -2827,6 +3016,7 @@ class HausGrundriss extends HTMLElement {
       if (k === 'flid') { const nid = v.trim(); if (nid && !P.floors.some(f => f.id === nid)) { P.views.forEach(x => { if (x.floor === fl.id) x.floor = nid; }); fl.id = nid; this._floor = nid; } }
       this._commit(); this._editBuild(); return;
     }
+    if (t.dataset.ps) { const k = t.dataset.ps; PSNAP[k] = k === 'walls' ? t.value === 'walls' : t.checked; psnapSave(); this._planPt = null; this._editBuild(); return; }
     if (t.dataset.uf) {
       const k = t.dataset.uf; if (k === 'ref') { if (t.value) UNDER.ref[fl.id] = t.value; else delete UNDER.ref[fl.id]; } else if (k === 'opacity') UNDER.opacity = clamp(num(t.value, 45) / 100, .05, 1); else UNDER[k] = t.checked;
       underSave(); this._editBuild(); return;
@@ -3001,6 +3191,8 @@ class HausGrundriss extends HTMLElement {
       <label class="chk"><input type="checkbox" data-tp="invert" ${t.invert ? 'checked' : ''}> Linien dunkel statt hell</label>
       <label class="chk"><input type="checkbox" data-tp="show_view" ${t.show_view ? 'checked' : ''}> auch außerhalb des Editors anzeigen (kostet Leistung)</label>
       <div class="btns"><button class="btn ${this._tool === 'tplcal' ? 'on' : ''}" data-tool="tplcal">📏 Maßstab: 2 Punkte</button><button class="btn ${this._tool === 'tplmove' ? 'on' : ''}" data-tool="tplmove">✥ Verschieben: Punkt → Ziel</button>${UNDER.on && underFloor(this._plan, fl) ? `<button class="btn ${this._tool === 'tplalign' ? 'on' : ''}" data-tool="tplalign" title="Zwei Ecken der Vorlage den gleichen Ecken der Ebene darunter zuordnen – Maßstab, Lage und Drehung werden berechnet">⛶ An Ebene darunter ausrichten</button>` : ''}<button class="btn" data-a="tpltoggle">${TPL_ON ? '🙈 im Editor ausblenden' : '🗺 im Editor einblenden'}</button><button class="btn warn" data-a="tpldel">🗑 Vorlage entfernen</button></div>
+      <label class="chk"><input type="checkbox" data-ps="on" ${PSNAP.on ? 'checked' : ''}> 🧲 beim Zeichnen am Plan einrasten (Umschalt = frei)</label>
+      ${PSNAP.on ? `<div class="row"><label>Einrasten auf<select data-ps="walls"><option value="walls" ${PSNAP.walls ? 'selected' : ''}>Wände (Raum: Innenkante außen, Mitte innen)</option><option value="lines" ${PSNAP.walls ? '' : 'selected'}>genau auf die Linien des Plans</option></select></label></div>${PSNAP.walls ? `<label class="chk"><input type="checkbox" data-ps="thick" ${PSNAP.thick ? 'checked' : ''}> Wandstärke aus dem Plan übernehmen</label>` : ''}<p id="psst">${this._planInfo()}</p>${this._planTilt() ? '<button class="btn" data-a="tplstraight">⟂ Plan gerade richten</button>' : ''}` : ''}
       <p>Maßstab: zwei Punkte der Vorlage antippen, deren echten Abstand du kennst (z. B. eine Wandlänge), dann die Länge in Metern eingeben. Verschieben: erst einen Punkt in der Vorlage, dann die Stelle im Plan antippen, wo er hingehört.</p>` : ''}`;
   }
   async _tplLoad(file) {
@@ -3033,6 +3225,8 @@ class HausGrundriss extends HTMLElement {
       if (!w) w = extra.pw_mm && old.scale ? extra.pw_mm * old.scale / 1000 : (old.w || Math.max(8, bb[2] - bb[0]));
       fl.template = Object.assign({ x: old.x ?? bb[0], y: old.y ?? bb[1], rot: old.rot || 0, opacity: old.opacity ?? .55, scale: old.scale }, extra, { src, ar: +ar.toFixed(5), w: +w.toFixed(4), name: nm, kind });
       if (!fl.template.scale) delete fl.template.scale;
+      const pa = await new Promise(res => { const a = planAnalyse(src, () => res(a)); if (!a.busy) res(a); });   // schiefen Scan gleich gerade richten
+      if (pa.ok && pa.skew && !num(old.rot)) fl.template.rot = -pa.skew;
       TPL_ON = true; this._tplBusy = null; this._vb = null; this._commit(); this._editBuild();
     } catch (e) { this._tplBusy = 'Fehler: ' + ((e && e.message) || e); this._side(); }
   }
@@ -3062,7 +3256,7 @@ class HausGrundriss extends HTMLElement {
   // Vorlage an der Ebene darunter ausrichten: zwei Punktpaare (Vorlage → Ziel) ergeben Lage, Maßstab und Drehung
   _tplAlign(w, e) {
     const fl = this._fl(), T = fl.template; if (!T) { this._tplA = null; this._tool = 'sel'; this._editBuild(); return; }
-    const A = this._tplA = this._tplA || []; A.push(A.length % 2 ? this._snap(w, false, e) : w);
+    const A = this._tplA = this._tplA || []; A.push(A.length % 2 ? this._snap(w, false, e) : this._planCorner(w, e));
     if (A.length < 4) { this._editRender(); return; }
     const [p1, q1, p2, q2] = A; this._tplA = null; this._tool = 'sel';
     const dp = [p2[0] - p1[0], p2[1] - p1[1]], dq = [q2[0] - q1[0], q2[1] - q1[1]], lp = Math.hypot(...dp), lq = Math.hypot(...dq);
