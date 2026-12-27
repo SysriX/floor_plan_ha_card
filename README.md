@@ -26,7 +26,7 @@ Draw floors, rooms, walls, windows/doors, outdoor areas and furniture in the bui
 show named **cut-outs** of the same plan, so a change to the plan applies everywhere at once.
 
 - Card types: `custom:home-twin-card` and `custom:haus-grundriss` (same card, old name kept for compatibility)
-- Version: 2.41.0-beta.1 (3D module `home-twin-3d.js` 2.15.0-beta.1)
+- Version: 2.42.0-beta.1 (3D module `home-twin-3d.js` 2.15.0-beta.1)
 - UI language: German (English translation not yet available). Option names are German and kept for compatibility.
 
 > Built for the author's own home. All coordinates are in meters (x to the right, y down).
@@ -50,6 +50,10 @@ show named **cut-outs** of the same plan, so a change to the plan applies everyw
 - PC workplaces with monitors, case and peripherals, status and actions.
 - Devices on the plan: light (with light cone in the light color), switch, thermostat (current › target,
   flame while heating), sensor values, detectors, BLE position (entity attributes `x`, `y`, `floor`).
+- Building from LISA: button **LISA** (admins, master card) – enter address and API key, choose your building, sync now, decide on
+  conflicts or disconnect. Needs home_twin_ha_integration 0.8.0 or newer.
+- Network devices placed in LISA (via home_twin_ha_integration 0.8.0 or newer): button **Netzwerk**, in 2D and 3D, tap for IP
+  address, switch port and state. Option `netzwerk: true` shows them from the start, `netzwerk: false` removes the button.
 - Floor order: choose which floor lies on which (e.g. a basement added last), add floors above or below.
 - Multi-part windows and door units: any number of sashes, doors and fixed panes side by side, optional top light,
   own contact per sash or door.

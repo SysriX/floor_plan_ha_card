@@ -6,7 +6,7 @@
  * Alle Koordinaten in METERN (x nach rechts, y nach unten).
  */
 (() => {
-const VERSION = '2.41.0-beta.1';
+const VERSION = '2.42.0-beta.1';
 // Ablageort dieser Datei (für das nachgeladene 3D-Modul home-twin-3d.js + vendor/three.js daneben)
 const BASE = (() => {
   const dir = s => String(s).replace(/[?#].*$/, '').replace(/[^/]*$/, '');
@@ -194,6 +194,12 @@ const rotP = (p, r) => r === 90 ? [-p[1], p[0]] : r === 180 ? [-p[0], -p[1]] : r
 const deg = a => ((Math.round(a) % 360) + 360) % 360;
 
 // ------------------------------------------------------------------ Plan normalisieren
+const NET_ICO = { network: 'mdi:router-network', server: 'mdi:server', computer: 'mdi:desktop-tower-monitor', printer: 'mdi:printer', camera: 'mdi:cctv', phone: 'mdi:cellphone', other: 'mdi:devices' };
+const LISA_WAY = { both: 'Beide Richtungen', from_lisa: 'LISA führt (nur holen)', to_lisa: 'Home Assistant führt (nur senden)' };
+const LISA_ERR = { lisa_url: 'Bitte eine Adresse mit http:// oder https:// eingeben', lisa_key: 'Bitte einen API-Schlüssel eingeben', lisa_denied: 'LISA lehnt den Schlüssel ab', lisa_missing: 'Das Gebäude gibt es in LISA nicht (mehr)',
+  lisa_failed: 'LISA meldet einen Fehler', lisa_unreachable: 'LISA ist nicht erreichbar', lisa_no_lisa: 'Unter dieser Adresse antwortet keine LISA', lisa_too_old: 'Diese LISA ist zu alt, nötig ist 0.2.0 oder neuer',
+  lisa_no_buildings: 'In dieser LISA gibt es für diesen Schlüssel noch kein Gebäude', lisa_read_only: 'Der Schlüssel darf nur lesen', lisa_start: 'Mit „LISA führt“ wird immer mit dem Plan aus LISA begonnen',
+  lisa_empty: 'Das Gebäude hat in LISA noch keinen Plan', lisa_no_db: 'Die Datenbank von Home Twin ist nicht verbunden' };
 const TYPES = { light: 'Licht', switch: 'Schalter', climate: 'Thermostat', sensor: 'Sensor (Wert)', binary: 'Melder (an/aus)', tablet: 'Wand-Tablet', tracker: 'Position (BLE/Person)', bleproxy: 'BLE-Proxy', pc: 'Arbeitsplatz (PC)' };
 // Leuchtentypen: [Name, Öffnungswinkel °, Reichweite m, Icon]
 const LAMP = { ceiling: ['Deckenlampe', 360, 1.8, 'light'], floor: ['Stehlampe', 360, 1.3, 'floorlamp'], wall: ['Wandlampe', 160, 1.6, 'walllamp'], spot: ['Spot', 50, 2.2, 'spot'], rope: ['Seilsystem', 50, 1.8, 'rope'] };
@@ -1525,6 +1531,12 @@ const CSS = `
 .modal .pv{height:min(60vh,520px)}
 @media (max-width:900px){.edm{flex-direction:column}.side{width:auto;max-height:45%}}
 .mk.ble{z-index:5}
+.lisam .box>b{font-size:1.15em}.lisam p{margin:8px 0;line-height:1.5}.lisam p b{font-size:1.05em}
+.lisam label{display:block;margin:10px 0 0;font-size:.85em;color:#a9adb6}.lisam label.chk{display:flex;gap:8px;align-items:center;font-size:.95em}
+.lisam input:not([type=checkbox]),.lisam select{display:block;width:100%;box-sizing:border-box;margin-top:4px;padding:10px;font-size:16px;color:#e3e5e9;background:#111316;border:1px solid #33363d;border-radius:8px}
+.lisam .lbt{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.lisam .lerr{color:#ff8a80;min-height:1em}.lisam.busy .box{opacity:.6;pointer-events:none}.btn.warn{color:#ffb74d}
+.ndv{position:absolute;transform:translate(-50%,-50%);z-index:4;cursor:pointer;text-align:center}
+.ndv .ic{width:1.6em;height:1.6em;--c:#3b82f6}.ndv.off{opacity:.45}.ndv .nm{pointer-events:none}
 .bt{position:absolute;transform:translate(-50%,-50%);cursor:pointer;z-index:4}
 .bt .ic{width:1.8em;height:1.8em;--c:#a36bff;box-shadow:0 0 .8em rgba(163,107,255,.6)}
 .bt .ic.img{overflow:hidden}.bt .ic.img img{width:100%;height:100%;object-fit:cover;display:block}
@@ -1634,7 +1646,7 @@ class HausGrundriss extends HTMLElement {
       this._onSrc = () => { if (this._edit) { this._edStatus(); return; } if (use()) { this._plan = src.plan; this._render(true); } else if (!this._plan) this._render(true); };
       src.subs.add(this._onSrc); if (use()) this._plan = src.plan;
     }
-    this._bleStart();
+    this._bleStart(); this._netStart();
     if (this._kids) Object.values(this._kids).forEach(k => { k.hass = h; });
     if (first) return this._render(true);
     if (this._edit) { this._editRender(); return; }
@@ -1656,8 +1668,8 @@ class HausGrundriss extends HTMLElement {
     E.st = { floor: this._floor, labels: this._labels, ids: this._ids, rn: this._rn, ble: this._bleMode, lay: this._lay && Object.assign({}, this._lay) };
     E.set.forEach(p => { if (p === this || !p.isConnected) return; p._shareApply(E.st); p._sig = ''; p._bleStart(); if (!p._bleWanted()) p._bleStop(); p._render(); });
   }
-  connectedCallback() { HG_CARDS.add(this); if (this._plan && this._cfg && !this._edit && this._is3d()) requestAnimationFrame(() => this._paint()); if (this._tE) this._tE.set.add(this); this._bleStart(); if (this._src && this._onSrc) this._src.subs.add(this._onSrc); this._loc = this._loc || (() => { if (!this._edit && this._plan) this._render(); }); window.addEventListener('location-changed', this._loc); window.addEventListener('popstate', this._loc); this._ro = this._ro || new ResizeObserver(() => this._edit && this._editRender()); this._ro.observe(this); }
-  disconnectedCallback() { HG_CARDS.delete(this); this._v3drop(); if (this._tE) this._tE.set.delete(this); this._opClose(); this._bleStop(); if (this._src && this._onSrc) this._src.subs.delete(this._onSrc); if (this._loc) { window.removeEventListener('location-changed', this._loc); window.removeEventListener('popstate', this._loc); } if (this._ro) this._ro.disconnect(); this._keyOff && this._keyOff(); }
+  connectedCallback() { HG_CARDS.add(this); if (this._plan && this._cfg && !this._edit && this._is3d()) requestAnimationFrame(() => this._paint()); if (this._tE) this._tE.set.add(this); this._bleStart(); this._netStart(); if (this._src && this._onSrc) this._src.subs.add(this._onSrc); this._loc = this._loc || (() => { if (!this._edit && this._plan) this._render(); }); window.addEventListener('location-changed', this._loc); window.addEventListener('popstate', this._loc); this._ro = this._ro || new ResizeObserver(() => this._edit && this._editRender()); this._ro.observe(this); }
+  disconnectedCallback() { HG_CARDS.delete(this); this._v3drop(); if (this._tE) this._tE.set.delete(this); this._opClose(); this._bleStop(); this._netStop(); if (this._src && this._onSrc) this._src.subs.delete(this._onSrc); if (this._loc) { window.removeEventListener('location-changed', this._loc); window.removeEventListener('popstate', this._loc); } if (this._ro) this._ro.disconnect(); this._keyOff && this._keyOff(); }
 
   _fl() {
     const P = this._plan; if (!P) return null;
@@ -1977,6 +1989,10 @@ class HausGrundriss extends HTMLElement {
 
   // ---------------------------------------------------------- Anzeige
   _render(force) {
+    this._renderCard(force);
+    if (this._lisaEl && !this._lisaEl.isConnected) this.shadowRoot.appendChild(this._lisaEl);   // offener LISA-Dialog überlebt das Neuzeichnen
+  }
+  _renderCard(force) {
     if (!this._cfg) return;
     if (this._edit) return this._editBuild();
     const c = this._cfg, root = this.shadowRoot;
@@ -1997,6 +2013,8 @@ class HausGrundriss extends HTMLElement {
       ${unitOwn(P, c) && !(c.einheiten ?? c.units_show) && (c.knopf_einheiten ?? c.units_button) !== false ? (() => { const m = this._unitMode(); return `<button class="btn ${m !== 'an' ? 'on' : ''}" data-a="units" title="Fremde Wohneinheiten: ${m === 'glas' ? 'als Glasumriss' : m === 'aus' ? 'ausgeblendet' : 'normal'} (tippen zum Wechseln)">🏘 ${m === 'glas' ? 'Glas' : m === 'aus' ? 'Aus' : 'An'}</button>`; })() : ''}
       ${!this._multi() && (c.knopf3d ?? c.button_3d) !== false ? `<button class="btn ${this._is3d() ? 'on' : ''}" data-a="dim" title="Zwischen Grundriss (2D) und 3D-Ansicht wechseln">${this._is3d() ? '3D' : '2D'}</button>` : ''}
       ${!c._win && (this._bleWanted() || T === 'ebenen' || T === 'leiste') && !this._bleOff ? `<button class="btn ${this._bleModeGet() !== 'aus' ? 'on' : ''}" data-a="ble" title="BLE-Geräte im Plan: alle / nur hinzugefügte / aus">BLE: ${{ alle: 'Alle', bekannt: 'Meine', aus: 'Aus' }[this._bleModeGet()]}</button>` : ''}
+      ${!c._win && this._netAny() ? `<button class="btn ${this._netOn() ? 'on' : ''}" data-a="net" title="Netzwerkgeräte aus LISA im Plan">Netzwerk</button>` : ''}
+      ${admin && !this._netOff && this._lisa !== undefined ? `<button class="btn${this._lisa && (this._lisa.error || this._lisa.conflict) ? ' warn' : ''}" data-a="lisa" title="Gebäude aus LISA holen und abgleichen">LISA${this._lisa ? this._lisa.conflict || this._lisa.error ? ' ⚠' : ' ✓' : ''}</button>` : ''}
       ${admin ? `<button class="btn" data-a="edit">✎ Bearbeiten</button>` : ''}</div>`;
     if (T && T !== 'plan') {
       root.innerHTML = `<style>${CSS}</style><div class="hp bare teil t-${esc(T)}">${T === 'legende' ? '<div class="lg" id="lg"></div>' : bar}</div>`;
@@ -2052,7 +2070,7 @@ class HausGrundriss extends HTMLElement {
       this._cfg._fx = this._fx(fl, st0);
       const ar = (g.vb[2] / g.vb[3]).toFixed(4), hp = root.querySelector('.hp'); root.getElementById('ar').style.setProperty('--ar', ar); if (hp) hp.style.setProperty('--ar', ar);
       const g3 = { rect: g.rect, rot: g.rot, inside: g.inside, pos: (x, y) => `left:-999px;top:-999px;--wx:${num(x).toFixed(3)};--wy:${num(y).toFixed(3)}` };
-      root.getElementById('mk').innerHTML = this._markers(fl, g3, labels, st0);
+      root.getElementById('mk').innerHTML = this._markers(fl, g3, labels, st0) + this._netHtml(fl, g3);
       this._v3go(fl, g); this._sumFill([fl], st0); this._footFill(fl, st0);
       const lg = root.getElementById('lg'); if (lg) lg.innerHTML = this._legend(fl, st0);
       return;
@@ -2065,7 +2083,7 @@ class HausGrundriss extends HTMLElement {
     svg.setAttribute('viewBox', g.vb.map(v => v.toFixed(3)).join(' '));
     svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
     svg.innerHTML = `<g transform="rotate(${g.rot})">${floorSvg(P, fl, this._hass, this._u, false, this._cfg, this._bx(fl))}</g>`;
-    root.getElementById('mk').innerHTML = this._markers(fl, g, labels, st);
+    root.getElementById('mk').innerHTML = this._markers(fl, g, labels, st) + this._netHtml(fl, g);
     this._footFill(fl, st);
     // Zusammenfassung Fenster/Türen
     this._sumFill([fl], st);
@@ -2305,6 +2323,100 @@ class HausGrundriss extends HTMLElement {
     box.innerHTML = h;
     if (this._bleOpen) this._bleInfo(this._bleOpen);
   }
+  // ---------------------------------------------------------- Netzwerkgeräte (LISA über home_twin)
+  _netWanted() { const c = this._cfg || {}; return !(c._win || c.netzwerk === false || c.network === false || (this._teil && this._teil !== 'plan')); }
+  _lisaAdmin() { return !!(this._master && this._hass && this._hass.user && this._hass.user.is_admin && (this._cfg || {}).editor !== false); }
+  _netStart() {
+    if (this._netUnsub || this._netOff || !this._hass || !this.isConnected || !this._cfg || !(this._netWanted() || this._lisaAdmin())) return;
+    const p = this._netUnsub = this._hass.connection.subscribeMessage(m => {
+      const key = () => JSON.stringify([this._netAny(), this._lisa && [this._lisa.error, this._lisa.conflict, this._lisa.name], this._lisa === undefined]);
+      const had = key(); this._lisa = m.lisa || null; if (this._lisaDlg) this._lisaDlg();
+      if (!this._edit && this._plan) { if (had !== key()) { this._sig = ''; this._render(); } else if (this._netOn()) this._paint(); }
+    }, { type: 'home_twin/lisa/subscribe' });
+    p.catch(() => { this._netUnsub = null; this._netOff = true; });   // ältere Integration ohne LISA
+  }
+  _netStop() { if (this._netUnsub) { this._netUnsub.then(u => u()).catch(() => {}); this._netUnsub = null; } }
+  _netAny() { return this._netWanted() && Object.values((this._lisa && this._lisa.network) || {}).some(l => l.length); }
+  _netOn() {
+    let m = null; try { m = localStorage.getItem('haus-grundriss:netz'); } catch (e) { /* egal */ }
+    const c = this._cfg || {}; return m ? m === '1' : c.netzwerk === true || c.network === true;
+  }
+  _netHtml(fl, g) {
+    if (!this._netWanted() || !this._netAny() || !this._netOn()) return '';
+    const groups = [];   // was am selben Platz steht (Netzwerkschrank), wird ein Symbol
+    (this._lisa.network[fl.id] || []).filter(d => g.inside(d.x, d.y)).forEach(d => {
+      const q = groups.find(l => Math.hypot(l[0].x - d.x, l[0].y - d.y) < .35); if (q) q.push(d); else groups.push([d]);
+    });
+    return groups.map(l => {
+      const d = l.find(x => x.layer === 'network') || l[0], off = l.every(x => x.online === false), nm = l.length > 1 ? `${l.length} Geräte` : d.name;
+      return `<div class="ndv${off ? ' off' : ''}" data-net="${esc(l.map(x => x.key).join(' '))}" style="${g.pos(d.x, d.y)}" title="${esc(l.map(x => x.name).join(', '))}"><div class="ic">${icoH(NET_ICO[d.layer], 'sensor')}</div><div class="nm">${esc(nm)}</div></div>`;
+    }).join('');
+  }
+  _netInfo(keys) {
+    const ks = keys.split(' '), l = Object.values(this._lisa.network).flat().filter(x => ks.includes(x.key)); if (!l.length) return;
+    const old = this.shadowRoot.getElementById('blem'); if (old) old.remove(); this._bleOpen = null;
+    const m = document.createElement('div'); m.id = 'blem'; m.className = 'blem'; this.shadowRoot.appendChild(m);
+    m.addEventListener('click', e => { if (e.target === m || e.target.closest('[data-x]')) m.remove(); });
+    const txt = d => [d.ip, d.switch && `${d.switch}, Port ${d.port}`, d.online == null ? '' : d.online ? 'online' : 'offline'].filter(Boolean).join(' · ');
+    m.innerHTML = `<div class="box">${l.map(d => `<b>${esc(d.name)}</b><p>${esc(txt(d)) || '–'}</p>`).join('')}<div class="fuss"><span>aus LISA: ${esc(this._lisa.name || '')}</span><button class="btn" data-x>Schließen</button></div></div>`;
+  }
+  // ---------------------------------------------------------- LISA: Gebäude direkt im Panel auswählen
+  _lisaDialog() {
+    const old = this.shadowRoot.getElementById('lisam'); if (old) old.remove();
+    const m = document.createElement('div'); m.id = 'lisam'; m.className = 'blem lisam'; this.shadowRoot.appendChild(m); this._lisaEl = m;
+    m.innerHTML = '<div class="box"><b>Gebäude aus LISA</b><div class="lst"></div><div class="lfm"></div><p class="lerr"></p><div class="fuss"><span></span><button class="btn" data-x>Schließen</button></div></div>';
+    const $ = s => m.querySelector(s), err = t => { $('.lerr').textContent = t || ''; };
+    const close = () => { this._lisaDlg = this._lisaEl = null; m.remove(); };
+    const ws = async msg => {
+      err(''); m.classList.add('busy');
+      try { return await this._hass.callWS(msg); } catch (e) { err((LISA_ERR[e.code] || 'Das hat nicht geklappt') + (e.message && e.message !== e.code ? ` (${e.message})` : '')); return null; } finally { m.classList.remove('busy'); }
+    };
+    let access = null, form = !this._lisa;
+    const state = this._lisaDlg = () => {
+      const s = this._lisa;
+      if (!s) { $('.lst').innerHTML = '<p>Noch kein Gebäude ausgewählt. Der Plan liegt nur in Home Assistant.</p>'; return; }
+      const st = s.conflict ? 'Beide Seiten wurden geändert. Es wurde nichts überschrieben – welcher Stand soll gelten?' : s.error ? LISA_ERR[s.error.split(':')[0]] || s.error : s.connected ? 'abgeglichen' : 'wird abgeglichen …';
+      $('.lst').innerHTML = `<p><b>${esc(s.name || '')}</b><br>${esc(LISA_WAY[s.way] || '')} · ${esc(s.url)}<br>${esc(st)}</p><div class="lbt">${s.conflict
+        ? '<button class="btn on" data-l="lisa">Stand aus LISA nehmen</button><button class="btn on" data-l="ha">Stand aus Home Assistant nehmen</button>'
+        : '<button class="btn on" data-l="sync">Jetzt abgleichen</button>'}<button class="btn" data-l="change">Anderes Gebäude</button><button class="btn" data-l="off">Trennen</button></div>`;
+    };
+    const showForm = () => {
+      const s = this._lisa || {};
+      $('.lfm').innerHTML = !form ? '' : `<label>Adresse von LISA<input name="url" type="url" placeholder="http://lisa.local:8096" value="${esc(s.url || '')}"></label>
+        <label>API-Schlüssel<input name="key" type="password" autocomplete="off" placeholder="${s.url ? 'gespeichert – leer lassen' : 'in LISA unter „Benutzer & API“ anlegen'}"></label>
+        <label class="chk"><input name="verify" type="checkbox" checked> Zertifikat prüfen</label><div class="lbt"><button class="btn on" data-l="find">Gebäude suchen</button></div><div class="lch"></div>`;
+    };
+    const choices = r => {
+      const cur = this._lisa ? this._lisa.building : null, first = (r.buildings.find(b => b.uuid === cur) || r.buildings[0]).uuid;
+      $('.lch').innerHTML = `<label>Welches Gebäude ist deines?<select name="building">${r.buildings.map(b => `<option value="${esc(b.uuid)}"${b.uuid === first ? ' selected' : ''}>${b.own ? '🏠 ' : ''}${esc(b.name)} – ${esc(b.customer || '')}</option>`).join('')}</select></label>
+        <label>Abgleich<select name="way">${Object.entries(LISA_WAY).filter(([k]) => r.can_write || k === 'from_lisa').map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
+        <label>Beginnen mit<select name="start"><option value="lisa">Plan aus LISA holen</option>${r.can_write ? '<option value="ha">Plan aus Home Assistant nach LISA senden</option>' : ''}</select></label>
+        <p>Der jetzige Plan bleibt in den Revisionen erhalten.</p><div class="lbt"><button class="btn on" data-l="use">Dieses Gebäude verwenden</button></div>`;
+    };
+    m.addEventListener('click', async e => {
+      if (e.target === m || e.target.closest('[data-x]')) { close(); return; }
+      const b = e.target.closest('[data-l]'), a = b && b.dataset.l, val = n => $(`[name=${n}]`).value; if (!a || m.classList.contains('busy')) return;
+      if (a === 'change') { form = !form; showForm(); return; }
+      if (a === 'sync' || a === 'lisa' || a === 'ha') { await ws({ type: 'home_twin/lisa/sync', ...(a === 'sync' ? {} : { prefer: a }) }); return; }
+      if (a === 'off') {
+        if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Wirklich trennen?'; return; }
+        if (await ws({ type: 'home_twin/lisa/disconnect' }) !== null || !$('.lerr').textContent) { form = true; showForm(); }
+        return;
+      }
+      if (a === 'find') {
+        access = { url: val('url').trim(), key: val('key').trim(), verify: $('[name=verify]').checked }; $('.lch').innerHTML = '';
+        const r = await ws({ type: 'home_twin/lisa/buildings', ...access }); if (!r) return;
+        if (!r.buildings.length) { err(LISA_ERR.lisa_no_buildings); return; }
+        choices(r); return;
+      }
+      if (a === 'use') {
+        if (val('start') === 'ha' && val('way') === 'from_lisa') { err(LISA_ERR.lisa_start); return; }
+        await ws({ type: 'home_twin/lisa/connect', ...access, building: val('building'), way: val('way'), start: val('start') });
+        if (!$('.lerr').textContent) { form = false; showForm(); }
+      }
+    });
+    state(); showForm();
+  }
   _bleInfo(addr) {
     this._bleOpen = addr;
     let m = this.shadowRoot.getElementById('blem');
@@ -2324,10 +2436,13 @@ class HausGrundriss extends HTMLElement {
   _click(e) {
     if (this._held) { this._held = false; return; }
     if (this._panned) { this._panned = false; return; }
-    const t = e.composedPath().find(n => n.dataset && (n.dataset.act || n.dataset.a || n.dataset.fl || n.dataset.ble || n.dataset.ly));
+    const t = e.composedPath().find(n => n.dataset && (n.dataset.act || n.dataset.a || n.dataset.fl || n.dataset.ble || n.dataset.net || n.dataset.ly));
     if (!t) return;
     if (t.dataset.ly) { this._lay[t.dataset.ly] = !this._lay[t.dataset.ly]; this._sig = ''; if (this._lay.ble) this._bleStart(); this._render(); this._share(); return; }
     if (t.dataset.ble) { this._bleInfo(t.dataset.ble); return; }
+    if (t.dataset.net) { this._netInfo(t.dataset.net); return; }
+    if (t.dataset.a === 'lisa') { this._lisaDialog(); return; }
+    if (t.dataset.a === 'net') { try { localStorage.setItem('haus-grundriss:netz', this._netOn() ? '0' : '1'); } catch (er) { /* egal */ } this._sig = ''; this._render(); return; }
     if (t.dataset.a === 'ble') { const o = ['alle', 'bekannt', 'aus'], m = o[(o.indexOf(this._bleModeGet()) + 1) % 3]; this._bleMode = m; try { localStorage.setItem('haus-grundriss:ble', m); } catch (er) { /* egal */ } this._render(); this._share(); return; }
     if (t.dataset.fl) { this._floor = t.dataset.fl; this._z = null; this._render(); this._share(); return; }
     if (t.dataset.a === 'labels') { this._labels = !(this._labels ?? this._cfg.labels); this._render(); this._share(); return; }
@@ -2392,7 +2507,7 @@ class HausGrundriss extends HTMLElement {
     box.addEventListener('wheel', e => { e.preventDefault(); const [x, y] = rel(e); this._zTo(zs() * Math.pow(1.0018, -e.deltaY * (e.deltaMode ? 30 : 1)), x, y); }, { passive: false });
     box.addEventListener('click', e => { const b = e.composedPath().find(n => n.dataset && n.dataset.z); if (!b) return; e.stopPropagation(); const k = b.dataset.z; if (k === 'reset') this._zTo(1); else this._zTo(zs() * (k === 'in' ? 1.6 : 1 / 1.6)); });
     box.addEventListener('dblclick', e => {
-      if (e.composedPath().find(n => n.dataset && (n.dataset.act || n.dataset.z || n.dataset.ble))) return;
+      if (e.composedPath().find(n => n.dataset && (n.dataset.act || n.dataset.z || n.dataset.ble || n.dataset.net))) return;
       const [x, y] = rel(e); if (zs() > 1.001) this._zTo(1); else this._zTo(2.5, x, y);
     });
     // Ein Finger/Maus: verschieben (nur gezoomt), zwei Finger: Pinch-Zoom
